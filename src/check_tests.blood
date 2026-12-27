@@ -296,6 +296,13 @@ priv fn status_for(source: str, pin: str, url: str = "https://github.com/o/r") -
 
 priv const TAG: str = "ref: \"refs/tags/v1.0.0\""
 
+test "the standard library is not a package of its own" {
+    let cases: Vec<(str, u8)> = [("name: \"std\"", 0), ("name: \"std\", source: .Workspace", 0), ("name: \"core\"", 1), ("name: \"std\", source: .Path { path: \"x\" }", 1)]
+    for (dep, status) in cases {
+        assert looked_at("none", [NONE], [], "Dep { $dep }").1 == status
+    }
+}
+
 test "a lock that does not fit the manifest is an error" {
     let git = "url: \"https://github.com/o/r\""
     let wrong: Vec<str> = []

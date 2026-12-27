@@ -73,7 +73,8 @@ fn wanted_packages(root: Root) -> Vec<Wanted> needs { std.sys.Fs } fails { tahli
                     wanted.test_only = name == "test_deps"
                     if wanted.origin is .Here {
                         // Another folder could bring packages that tahlil would not see.
-                        let is_known = if wanted.path == "" { names.contains_str(wanted.name) }
+                        // `std` comes with Blood itself.
+                        let is_known = if wanted.path == "" { wanted.name == "std" || names.contains_str(wanted.name) }
                             else { let id = folder_id(std.path.join(package.folder, wanted.path)); id is .Some && folders.contains(id) }
                         if !is_known { fail tahlil.data.Unexpected { message: "`${wanted.name}` is not a package of this project" } }
                     }
