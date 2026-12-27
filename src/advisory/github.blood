@@ -102,8 +102,8 @@ fn token() -> str needs { std.sys.Env } fails { tahlil.Failure } {
 }
 
 /// All published advisories of a repository, given as `owner/name`.
-pub fn fetch_advisories(repository: str) -> Vec<Advisory> needs { GitHub } fails { tahlil.Failure } {
-    let out: Vec<Advisory> = []
+pub fn fetch_advisories(repository: str) -> Listing needs { GitHub } fails { tahlil.Failure } {
+    let out = Listing {}
     let url = "${API}repos/$repository/security-advisories?per_page=100"
     for _ in 0..MAX_REQUESTS {
         let response = GitHub.get(url)?
@@ -116,7 +116,8 @@ pub fn fetch_advisories(repository: str) -> Vec<Advisory> needs { GitHub } fails
         let found = try { parse_advisories(response.body)? } catch {
             NotAdvisories { message } => fail tahlil.Failure { message: "cannot read the advisories of $repository: $message" }
         }
-        out.append_move(move found)
+        out.left_out += found.left_out
+        for advisory in found.advisories { out.advisories.push(advisory.clone()) }
         url = try { next_page(response)? } catch { NotHttp { .. } => fail unreadable() }
         if url == "" { return out }
     }

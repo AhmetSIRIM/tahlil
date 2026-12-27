@@ -32,31 +32,51 @@ pub struct Advisory {
 @derive(Eq, Show)
 pub struct NotAdvisories { pub message: str }
 
-/// Reads the answer of GitHub for `/repos/{owner}/{repo}/security-advisories`. Advisories that were withdrawn are
-/// left out. Anything unexpected is an error, because a skipped advisory would look like a clean result.
-pub fn parse_advisories(body: str) -> Vec<Advisory> fails { NotAdvisories } {
+/// The advisories of a repository.
+@derive(Eq, Show)
+pub struct Listing {
+    pub advisories: Vec<Advisory> = []
+    /// How many advisories do not count, because they were withdrawn, are closed or are not published yet.
+    pub left_out: u64 = 0
+}
+
+/// Reads the answer of GitHub for `/repos/{owner}/{repo}/security-advisories`. Anything unexpected is an error,
+/// because a skipped advisory would look like a clean result.
+pub fn parse_advisories(body: str) -> Listing fails { NotAdvisories } {
     let answer = try { std.json.Value.parse(body)? } catch {
         std.json.Bad { .. } => fail NotAdvisories { message: "it is not JSON" }
     }
     if !answer.is_array() { fail NotAdvisories { message: "it is not a list" } }
-    let out: Vec<Advisory> = []
+    let out = Listing {}
     for i in 0..answer.len() {
         let .Some(item) = answer.at_view(i) else { fail NotAdvisories { message: "it is not a list" } }
-        if read_advisory(item)? is .Some(advisory) { out.push(advisory.clone()) }
+        let advisory = read_advisory(item)?
+        if is_in_force(item)? { out.advisories.push(advisory) } else { out.left_out += 1 }
     }
     out
 }
 
-priv fn read_advisory(item: std.json.Value) -> Option<Advisory> fails { NotAdvisories } {
+priv fn is_in_force(item: std.json.Value) -> bool fails { NotAdvisories } {
+    let withdrawn = optional_text(item, "withdrawn_at")?
+    if withdrawn != "" && !(withdrawn.starts_with("2") && withdrawn.ends_with("Z")) {
+        fail NotAdvisories { message: "an advisory was withdrawn at a strange time" }
+    }
+    match need_text(item, "state")? {
+        "published" => withdrawn == ""
+        "withdrawn" | "closed" | "draft" | "triage" => false
+        _ => fail NotAdvisories { message: "an advisory has an unknown `state`" }
+    }
+}
+
+priv fn read_advisory(item: std.json.Value) -> Advisory fails { NotAdvisories } {
     let id = need_text(item, "ghsa_id")?
     if !is_id(id) { fail NotAdvisories { message: "an advisory has a strange ID" } }
-    if need_text(item, "state")? != "published" || optional_text(item, "withdrawn_at")? != "" { return .None }
-    .Some(Advisory {
+    Advisory {
         id,
         summary: need_text(item, "summary")?,
         severity: read_severity(optional_text(item, "severity")?),
         affected: read_affected(item)?,
-    })
+    }
 }
 
 priv fn read_severity(word: str) -> Severity {

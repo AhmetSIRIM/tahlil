@@ -62,6 +62,12 @@ test "an advisory that cannot be compared is not a clean result" {
     assert both.contains("Blood 0.0.22 has 1 known vulnerability.\ntahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability more.\n")
 }
 
+test "advisories that do not count are mentioned" {
+    let (report, status) = ran(["/p"], 200, LINES.replace("published", "closed"))
+    assert status == 0
+    assert report.starts_with("No known vulnerabilities found in Blood 0.0.22.\nNot counted: 2 advisories that are withdrawn, closed or not published yet.\n")
+}
+
 test "without an answer there is no result" {
     assert ran(["/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
     assert ran(["/free"], 200, "[]").0.starts_with("/free/package.blood does not say which Blood version it uses.")

@@ -20,7 +20,7 @@ priv fn page(id: str) -> str {
 
 priv fn fetched(answers: Vec<(str, str)>) -> str {
     provide { GitHub.Stub(answers) } {
-        try { std.text.join([a.id.clone() for a in fetch_advisories("a/b")?], " ") } catch { tahlil.Failure { message, .. } => message }
+        try { std.text.join([a.id.clone() for a in fetch_advisories("a/b")?.advisories], " ") } catch { tahlil.Failure { message, .. } => message }
     }
 }
 

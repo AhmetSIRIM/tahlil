@@ -80,7 +80,8 @@ does not look at:
 - the Blood version that is really installed, if it is another one than the project pins
 
 If tahlil cannot get the advisories or cannot read them, you get an error and never a clean result. If an advisory does
-not say in a readable way which versions it is about, tahlil shows it and says so.
+not say in a readable way which versions it is about, tahlil shows it and says so. Advisories that were withdrawn do
+not count, but the report mentions them.
 
 tahlil only reads the manifest. It never builds or runs the project.
 

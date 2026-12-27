@@ -15,13 +15,14 @@ pub fn find(advisories: Vec<tahlil.advisory.Advisory>, version: semver.Version) 
     let out: Vec<Finding> = []
     for advisory in advisories {
         let fixed: Vec<str> = []
+        let seen = Set.new<str>()
         let inside = false
         let unclear = advisory.affected.is_empty()
         for part in advisory.affected {
             match tahlil.advisory.match_range(part.range, version) {
                 .Inside => {
                     inside = true
-                    if part.fixed != "" && !fixed.contains(part.fixed) { fixed.push(part.fixed.clone()) }
+                    if part.fixed != "" && seen.insert_str_view(part.fixed) { fixed.push(part.fixed.clone()) }
                 }
                 .Outside => {}
                 .Unclear => { unclear = true }
@@ -36,7 +37,7 @@ pub fn find(advisories: Vec<tahlil.advisory.Advisory>, version: semver.Version) 
 }
 
 /// The report about the Blood version of a project.
-pub fn write_report(version: str, findings: Vec<Finding>) -> str {
+pub fn write_report(version: str, findings: Vec<Finding>, left_out: u64) -> str {
     let out: str = ""
     for i in 0..findings.len() {
         let f = findings[i]
@@ -47,6 +48,9 @@ pub fn write_report(version: str, findings: Vec<Finding>) -> str {
         out.push("  Fixed in:  ${if f.fixed == "" { "not known" } else { "Blood ${printable(f.fixed)}" }}\n\n")
     }
     out.push(summary(version, findings))
+    if left_out > 0 {
+        out.push("Not counted: ${if left_out == 1 { "1 advisory that is" } else { "$left_out advisories that are" }} withdrawn, closed or not published yet.\n")
+    }
     out.push("\n$NOT_CHECKED")
     out
 }
