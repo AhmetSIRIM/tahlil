@@ -28,7 +28,9 @@ type expectations struct {
 type project struct {
 	Repository string `json:"repository"`
 	Commit     string `json:"commit"`
-	Status     int    `json:"status"`
+	// Folder is where tahlil runs in the project. Empty means at the top.
+	Folder string `json:"folder"`
+	Status int    `json:"status"`
 	// Says is a part of what tahlil prints.
 	Says            string   `json:"says"`
 	Vulnerabilities []string `json:"vulnerabilities"`
@@ -73,26 +75,28 @@ func verify(tahlil, cache, list string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.Repository, err)
 		}
-		status, output, err := run(program, folder)
+		status, output, err := run(program, filepath.Join(folder, filepath.FromSlash(p.Folder)))
 		if err != nil {
 			return err
 		}
 		later, problems := judge(p, status, output, want.Recorded, published)
 		for _, id := range later {
-			fmt.Printf("note  %s: %s was published later\n", p.Repository, id)
+			fmt.Printf("note  %s: %s was published later\n", name(p), id)
 		}
 		if len(problems) == 0 {
-			fmt.Printf("ok    %s\n", p.Repository)
+			fmt.Printf("ok    %s\n", name(p))
 			continue
 		}
 		failed++
-		fmt.Printf("FAIL  %s: %s\n%s\n", p.Repository, strings.Join(problems, "; "), output)
+		fmt.Printf("FAIL  %s: %s\n%s\n", name(p), strings.Join(problems, "; "), output)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d projects have another answer than expected", failed, len(want.Projects))
 	}
 	return nil
 }
+
+func name(p project) string { return strings.TrimSuffix(p.Repository+"/"+p.Folder, "/") }
 
 func run(program, folder string) (int, string, error) {
 	output, err := exec.Command(program, folder).CombinedOutput()
