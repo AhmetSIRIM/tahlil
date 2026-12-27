@@ -1,0 +1,117 @@
+namespace tahlil.project
+
+/// Larger files are refused, because no manifest needs this much.
+priv const MAX_MANIFEST_LEN: u64 = 4 * 1024 * 1024
+
+/// The manifest that decides for a project: `workspace.blood`, or `package.blood` if there is no workspace.
+@derive(Eq, Show)
+pub struct Root {
+    pub folder: str
+    pub path: str
+    pub manifest: tahlil.data.Record
+}
+
+/// Finds the manifest that Blood would use in this folder. Like Blood, it looks in the folders above, too, and
+/// prefers a workspace if the package belongs to it.
+pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
+    let start = try { std.path.resolve(folder)? } catch {
+        std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$folder: $kind" }
+    }
+    let package: Option<Root> = .None
+    let at = start.clone()
+    loop {
+        if read_manifest(at, "workspace.blood")? is .Some(workspace) {
+            if package is .Some(found) {
+                let members = tahlil.project.texts(workspace, "members")?
+                if !is_member(members, std.path.relative(at, found.folder)) { return found.clone() }
+            }
+            return workspace.clone()
+        }
+        if package is .None { package = read_manifest(at, "package.blood")? }
+        let above = std.path.parent(at) ?? ""
+        if above == "" || above == at { break }
+        at = above
+    }
+    match move package {
+        .Some(found) => found
+        .None => fail tahlil.Failure { message: "$folder: no package.blood or workspace.blood here or in a folder above" }
+    }
+}
+
+/// Reads a manifest, or gives `.None` if there is none. A `workspace.blood` can also be source code.
+priv fn read_manifest(folder: str, name: str) -> Option<Root> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let path = std.path.join(folder, name)
+    let .Some(text) = read_file(path)? else { return .None }
+    if name == "workspace.blood" && is_source(text) { return .None }
+    let manifest = parse_record(path, text)?
+    let want = if name == "workspace.blood" { "Workspace" } else { "Package" }
+    if manifest.tag != want { fail tahlil.Failure { message: "$path: this is not a $want" } }
+    .Some(Root { folder: folder.clone(), path, manifest })
+}
+
+/// The text of a file, or `.None` if there is no such file.
+pub fn read_file(path: str) -> Option<str> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let bytes = try { std.sys.Fs.read_regular_bounded(path, MAX_MANIFEST_LEN)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound | .IsDir { return .None }
+            if kind is .Invalid { fail tahlil.Failure { message: "$path: this is not a file of a normal size" } }
+            fail tahlil.Failure { message: "$path: $kind" }
+        }
+    }
+    try { .Some(bytes.to_str()?) } catch {
+        std.Malformed { .. } => fail tahlil.Failure { message: "$path: this is not UTF-8" }
+    }
+}
+
+/// Reads a data file that holds one record.
+pub fn parse_record(path: str, text: str) -> tahlil.data.Record fails { tahlil.Failure } {
+    let value = try { tahlil.data.parse(text)? } catch {
+        tahlil.data.Damaged { line, message } => fail tahlil.Failure { message: "$path:$line: $message" }
+    }
+    match move value {
+        .Record(record) => record
+        _ => fail tahlil.Failure { message: "$path: expected a value such as Package { .. }" }
+    }
+}
+
+/// Whether a file starts like Blood source code, behind its comments.
+priv fn is_source(text: str) -> bool {
+    for line in text.lines() {
+        let start = line.trim()
+        if start == "" || start.starts_with("//") { continue }
+        return start.starts_with("namespace ")
+    }
+    false
+}
+
+fn text(root: Root, field: str) -> Option<str> fails { tahlil.Failure } {
+    try { root.manifest.text(field)? } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "${root.path}: $message" }
+    }
+}
+
+fn texts(root: Root, field: str) -> Vec<str> fails { tahlil.Failure } {
+    try { root.manifest.texts(field)? } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "${root.path}: $message" }
+    }
+}
+
+/// The Blood version that a project asks for, or `.None` if it does not say.
+pub fn Root.toolchain(root: Root) -> Option<str> fails { tahlil.Failure } {
+    let .Some(version) = tahlil.project.text(root, "toolchain")? else { return .None }
+    if !is_version(version) {
+        fail tahlil.Failure { message: "${root.path}: `$version` is not a Blood version such as 0.0.25" }
+    }
+    .Some(version)
+}
+
+/// Whether a text is a version as Blood pins it: three plain numbers.
+pub fn is_version(text: str) -> bool {
+    let parts = text.split(".")
+    if parts.len() != 3 || text.len() > 64 { return false }
+    for part in parts {
+        if part == "" || (part.len() > 1 && part.byte(0) == '0') { return false }
+        for i in 0..part.len() { if part.byte(i) < '0' || part.byte(i) > '9' { return false } }
+    }
+    true
+}

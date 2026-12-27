@@ -1,0 +1,43 @@
+namespace tahlil.project
+
+/// Whether the `members` of a workspace include the package in this folder, given relative to the workspace.
+/// `*` stands for a part of one folder name, and a final `**` for all folders below.
+pub fn is_member(members: Vec<str>, folder: str) -> bool {
+    for pattern in members { if covers(pattern.split("/"), folder.split("/")) { return true } }
+    false
+}
+
+priv fn covers(pattern: Vec<str>, folder: Vec<str>) -> bool {
+    let parts: Vec<str> = [p.clone() for p in pattern if p != "" && p != "."]
+    for i in 0..parts.len() {
+        if parts[i] == "**" { return folder.len() > i }
+        if i >= folder.len() || !matches_name(parts[i], folder[i]) { return false }
+    }
+    parts.len() == folder.len()
+}
+
+/// Matches one folder name against a pattern with any number of `*`.
+priv fn matches_name(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let star: Option<u64> = .None
+    let retry: u64 = 0
+    while n < name.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            star = .Some(p)
+            retry = n
+            p += 1
+        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
+            p += 1
+            n += 1
+        } else if star is .Some(at) {
+            retry += 1
+            n = retry
+            p = at + 1
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' { p += 1 }
+    p == pattern.len()
+}

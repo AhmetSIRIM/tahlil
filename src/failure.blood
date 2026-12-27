@@ -1,0 +1,11 @@
+namespace tahlil
+
+/// Why a run stopped without an answer, worded for the person who ran it.
+@derive(Eq, Show)
+pub struct Failure {
+    pub message: str
+    pub status: u8 = 1
+}
+
+/// A command line that makes no sense.
+pub fn Failure.usage(message: str) -> Failure { Failure { message: message.clone(), status: 2 } }
