@@ -1,9 +1,20 @@
 namespace tahlil
 
+/// The Blood version that a run is about.
+@derive(Eq, Show)
+pub struct Blood {
+    /// Empty if it is not known.
+    pub version: str = ""
+    /// The installed program that said it. Empty if the project or the command line did.
+    pub program: str = ""
+    /// Why the version is not known.
+    pub missing: str = ""
+}
+
 /// What a run looked at.
 @derive(Eq, Show)
 pub struct Scope {
-    pub blood_version: str
+    pub blood: Blood
     /// `.None` if the project has no `package.lock`.
     pub packages: Option<u64>
     /// The packages that are not on GitHub.
@@ -33,10 +44,12 @@ pub fn write_report(scope: Scope, outcome: Outcome, exceptions: Exceptions = Exc
     let notes = exceptions.expired.len()
     for e in exceptions.expired { out.push("The exception for ${e.id} ended on ${std.time.format_date(e.until)}: ${printable(e.reason)}\n") }
     // Without all answers, the lines below would claim more than tahlil knows.
-    if !outcome.failures.is_empty() {
+    if !outcome.failures.is_empty() || scope.blood.missing != "" {
         if notes > 0 { out.push("\n") }
         out.push("This result is not complete:\n")
         for failure in outcome.failures { out.push("  ${printable(failure)}\n") }
+        if scope.blood.missing != "" { out.push("  ${printable(scope.blood.missing)}\n") }
+        if outcome.failures.is_empty() { out.push(scope_line(scope)) } else { out.push("${missed(scope)}${origin(scope.blood)}") }
         return out
     }
     for e in exceptions.valid {
@@ -99,11 +112,22 @@ priv fn doubts(findings: Vec<Finding>) -> str {
 }
 
 priv fn scope_line(scope: Scope) -> str {
-    let blood = "Checked Blood ${scope.blood_version}"
-    let .Some(packages) = scope.packages else { return "$blood. There is no package.lock, so no packages were checked.\n" }
-    let missed = scope.elsewhere.len()
-    if missed == 0 { return "$blood and ${count(packages, "package", "packages")}.\n" }
-    "$blood and ${packages - missed} of ${count(packages, "package", "packages")}. Not on GitHub, so not checked: ${printable(std.text.join(scope.elsewhere, ", "))}.\n"
+    let blood = if scope.blood.version == "" { "Checked only" } else { "Checked Blood ${scope.blood.version} and" }
+    if scope.blood.version == "" && scope.packages is .None { return "Nothing was checked. There is no package.lock.\n" }
+    let .Some(packages) = scope.packages else { return "Checked Blood ${scope.blood.version}. There is no package.lock, so no packages were checked.\n${origin(scope.blood)}" }
+    let left = scope.elsewhere.len()
+    if left == 0 { return "$blood ${count(packages, "package", "packages")}.\n${origin(scope.blood)}" }
+    "$blood ${packages - left} of ${count(packages, "package", "packages")}. ${missed(scope)}${origin(scope.blood)}"
+}
+
+priv fn missed(scope: Scope) -> str {
+    if scope.elsewhere.is_empty() { "" } else { "Not on GitHub, so not checked: ${printable(std.text.join(scope.elsewhere, ", "))}.\n" }
+}
+
+/// Nothing keeps an installed version the same on another computer.
+priv fn origin(blood: Blood) -> str {
+    if blood.program == "" { return "" }
+    "The project does not pin a Blood version. ${blood.version} is what ${printable(blood.program)} says here, and it can be another one on another computer.\n"
 }
 
 priv fn count(n: u64, one: str, more: str) -> str { "$n ${if n == 1 { one } else { more }}" }

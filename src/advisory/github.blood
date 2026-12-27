@@ -15,9 +15,12 @@ priv const LAST_SECOND: u64 = 4_102_444_799
 pub service GitHub { fn get(url: str) -> Response fails { tahlil.Failure } }
 
 /// Asks through curl, because Blood's own TLS has not been audited and a forged answer would hide a vulnerability.
-pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
+/// Without a `program`, curl is not installed.
+pub layer GitHub.Curl(program: Option<tahlil.Program>): GitHub needs { std.sys.Env, std.sys.Process } {
     fn get(url: str) -> Response fails { tahlil.Failure } {
-        let command = std.sys.command("curl")
+        let .Some(curl) = program else { fail tahlil.Failure { message: "curl is not installed, and tahlil needs it to ask GitHub", is_general: true } }
+        let command = std.sys.command(curl.path)
+        command.env = .Some(curl.env.clone())
         // `-q` has to be first: it keeps the settings in ~/.curlrc out.
         command.args = ["-q", "--config", "-"]
         // The folder of the project belongs to a stranger.
@@ -53,7 +56,6 @@ priv fn run(command: std.sys.Command, input: str) -> std.sys.Output needs { std.
         child.close()?
     } catch {
         std.sys.IoError { kind, .. } => {
-            if kind is .NotFound { fail tahlil.Failure { message: "curl is not installed, and tahlil needs it to ask GitHub", is_general: true } }
             fail tahlil.Failure { message: "cannot run curl: $kind", is_general: true }
         }
     }

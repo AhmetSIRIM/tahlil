@@ -12,7 +12,8 @@ priv const USAGE: str = """
     Looks for known vulnerabilities in the Blood version and the packages that a project uses.
     Without a folder, it looks at the project in the current one.
 
-      --blood-version <version>  The version to check, instead of the one that the project pins.
+      --blood-version <version>  The version to check, instead of the one that the project pins or
+                                 that is installed.
       -h, --help                 Print this help.
       --version                  Print the version of tahlil.
 
@@ -24,15 +25,17 @@ priv const USAGE: str = """
 
     A file tahlil.exceptions beside the manifest can accept an advisory until a day, with a reason.
 
-    Status 0: no known vulnerability was found, or all are accepted. 1: tahlil could not do its work. 2: the command line
-    is wrong. 3: there is a known vulnerability that is not accepted.
+    Status 0: no known vulnerability was found, or all are accepted. 1: the result is not complete, or there is none. 2: the
+    command line is wrong. 3: there is a known vulnerability that is not accepted, even if the result is not complete.
 
     """
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, tahlil.advisory.GitHub.Curl } {
+    provide { std.sys.Host, Machine.Local } {
         try {
-            let (report, status) = run(std.os.args())?
+            let args = std.os.args()
+            let curl = find_curl(args)?
+            let (report, status) = provide { tahlil.advisory.GitHub.Curl(curl) } { run(args)? }
             std.sys.Stdio.write_out(report)?
             status
         } catch {
@@ -71,7 +74,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
             "--blood-version" => {
                 input.blood_version = if i < args.len() { args[i].clone() } else { "" }
                 i += 1
-                if !tahlil.project.is_version(input.blood_version) {
+                if !tahlil.project.is_version(input.blood_version) || tahlil.advisory.parse_version(input.blood_version) is .None {
                     fail Failure.usage("--blood-version needs a version such as 0.0.25")
                 }
             }
@@ -93,24 +96,36 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
     input
 }
 
+/// The program curl, or `.None` if it is not installed or not needed.
+fn find_curl(args: Vec<str>) -> Option<Program> needs { std.sys.Fs, Machine } fails { Failure } {
+    let input = parse_args(args)?
+    if input.help || input.version || input.permissions { return .None }
+    Machine.find("curl", tahlil.project.find_root(input.folder)?.checkout())?
+}
+
 /// Does what the arguments ask for. Gives the text to print and the exit status.
-fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, tahlil.advisory.GitHub } fails { Failure } {
+fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, tahlil.advisory.GitHub } fails { Failure } {
     let input = parse_args(args)?
     if input.help { return (USAGE, 0) }
     if input.version { return ("tahlil $VERSION\n", 0) }
     let root = tahlil.project.find_root(input.folder)?
     if input.permissions { return (show_permissions(root, input.since)?, 0) }
-    let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
-    let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
+    let blood = blood_of(root, input.blood_version)?
+    let parsed = tahlil.advisory.parse_version(blood.version)
     let exceptions = read_exceptions(root, input.folder)?
     let packages = tahlil.project.locked_packages(root)?
     let (others, elsewhere) = components_of(packages ?? [])
-    let components: Vec<Component> = [Component { label: "Blood $version", repository: tahlil.project.BLOOD_REPOSITORY, version: .Some(parsed) }]
+    if blood.version == "" && others.is_empty() && exceptions.expired.is_empty() { fail Failure { message: blood.missing } }
+    let components: Vec<Component> = []
+    if parsed is .Some { components.push(Component { label: "Blood ${blood.version}", repository: tahlil.project.BLOOD_REPOSITORY, version: parsed }) }
     components.append_move(move others)
     let outcome = check(components)
-    if outcome.findings.is_empty() && exceptions.expired.is_empty() && !outcome.failures.is_empty() { fail Failure { message: std.text.join(outcome.failures, "\n") } }
-    let scope = Scope { blood_version: version, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
-    (write_report(scope, outcome, exceptions), status_of(outcome, exceptions))
+    if outcome.answers == 0 && exceptions.expired.is_empty() {
+        if blood.missing != "" { outcome.failures.push(blood.missing.clone()) }
+        fail Failure { message: std.text.join(outcome.failures, "\n") }
+    }
+    let scope = Scope { blood, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
+    (write_report(scope, outcome, exceptions), status_of(scope, outcome, exceptions))
 }
 
 priv fn show_permissions(root: tahlil.project.Root, since: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -121,15 +136,25 @@ priv fn show_permissions(root: tahlil.project.Root, since: str) -> str needs { s
     if since == "" { list_permissions(packages, open) } else { compare_permissions(tahlil.project.read_other_lock(since)?, packages, open) }
 }
 
-/// An incomplete answer is an error, even if it already holds a vulnerability.
-priv fn status_of(outcome: Outcome, exceptions: Exceptions) -> u8 {
-    if !outcome.failures.is_empty() { return 1 }
+/// A vulnerability counts more than a missing answer: both stop a build, but only one is a result.
+priv fn status_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> u8 {
     for f in outcome.findings { if exceptions.lets_count(f) { return FOUND } }
-    0
+    if outcome.failures.is_empty() && scope.blood.missing == "" { 0 } else { 1 }
 }
 
-priv fn pinned_version(root: tahlil.project.Root) -> str fails { Failure } {
-    root.toolchain()? ?? fail Failure {
-        message: "${root.path} does not say which Blood version it uses. Add `toolchain: \"X.Y.Z\"` to it, or give --blood-version",
+/// The Blood version to check: the one that was asked for, or that the project pins, or that is installed. A broken pin
+/// is an error, because another version in its place would look like the pinned one.
+priv fn blood_of(root: tahlil.project.Root, asked: str) -> Blood needs { std.sys.Fs, Machine } fails { Failure } {
+    let pinned = root.toolchain()?
+    if pinned is .Some(version) && tahlil.advisory.parse_version(version) is .None { fail Failure { message: "cannot read the version $version" } }
+    if asked != "" { return Blood { version: asked.clone() } }
+    if pinned is .Some(version) { return Blood { version } }
+    try {
+        let (version, program) = installed_blood(root.checkout())?
+        Blood { version, program }
+    } catch {
+        Failure { message, .. } => Blood {
+            missing: "The Blood version was not checked, because ${root.path} does not pin one and $message. Add `toolchain: \"X.Y.Z\"` to it, or give --blood-version",
+        }
     }
 }

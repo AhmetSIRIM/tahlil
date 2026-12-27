@@ -49,8 +49,8 @@
     {
       "repository": "orhun/batatui",
       "commit": "148b86ce2f21cf4f38402358762f7bb8d625d682",
-      "status": 1,
-      "says": "does not say which Blood version it uses",
+      "status": 0,
+      "says": "The project does not pin a Blood version.",
       "vulnerabilities": []
     },
     {

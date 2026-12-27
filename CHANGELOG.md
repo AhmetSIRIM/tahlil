@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- The published security advisories about the Blood version that a project uses.
+- The published security advisories about the Blood version that a project pins, or that is installed if it pins none.
 - The published security advisories about the packages in `package.lock`.
 - `tahlil permissions`: what each package may do, and as Markdown for a pull request what is new since an older
   `package.lock`.

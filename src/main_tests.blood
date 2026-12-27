@@ -1,5 +1,27 @@
 namespace tahlil
 
+test "a program is not used if tahlil cannot tell where it is from" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.make_dir_all("/p/bin")?
+        std.sys.Fs.make_dir_all("/usr")?
+        std.sys.write_text("/bin/curl", "")?
+        assert !is_inside("/bin/curl", "/p")? && is_inside("/bin/curl", "/bin")? && is_inside("/bin/curl", "/")?
+        assert (try is_inside("/bin/curl", "/gone")) is .Err && (try is_inside("/bin/gone", "/p")) is .Err
+        std.sys.Fs.symlink("/bin/turn", "/bin/turn")?
+        assert (try is_inside("/bin/turn", "/p")) is .Err
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set_bytes("PATH", b"/bin:/\xe9")?), std.sys.SystemProcess, Machine.Local } {
+            assert (try Machine.find("curl", "/p")) is .Err(Failure { message: "PATH holds a name that is not UTF-8, so tahlil cannot look for `curl`", .. })
+        }
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PATH", "/bin:/p/bin:bin::/gone:/usr"), ("GH_TOKEN", "a"), ("HOME", "/h"), ("GITHUB_TOKEN", "b")])?), std.sys.SystemProcess, Machine.Local } {
+            assert Machine.find("curl", "/p")? == .Some(Program { path: "/bin/curl", env: ["HOME=/h", "PATH=/bin:/usr"] })
+            assert Machine.find("blood", "/p")? is .None
+            assert (try Machine.find("curl", "/gone")) is .Err(Failure { message, .. }) && message.starts_with("cannot follow the way to the program /bin/curl: ")
+            assert (try Machine.find("curl", "/bin")) is .Err(Failure { message, .. }) && message == "the program `curl` is /bin/curl, and the way to it leads through /bin, which is the project or the Git repository around it. tahlil runs nothing from there, so put another `curl` first in PATH"
+        }
+    }
+}
+
 priv const LINES: str = """
     [{"ghsa_id":"GHSA-aaaa-aaaa-1111","state":"published","severity":"low","summary":"Small","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.22","patched_versions":"0.0.23"}]},
      {"ghsa_id":"GHSA-aaaa-aaaa-2222","state":"published","severity":"critical","summary":"Bad \\u001b[31m","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.24","patched_versions":null}]}]
@@ -13,7 +35,7 @@ layer OneAnswer(status: u64, body: str): tahlil.advisory.GitHub {
 }
 
 priv fn ran(args: Vec<str>, status: u64, body: str) -> (str, u8) {
-    provide { std.sys.MemFs, Day, OneAnswer(status, body) } {
+    provide { std.sys.MemFs, Day, NoBlood, OneAnswer(status, body) } {
         try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.Fs.make_dir_all("/free")?
@@ -79,9 +101,18 @@ test "advisories that do not count are mentioned" {
 
 test "without an answer there is no result" {
     assert ran(["/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
-    assert ran(["/free"], 200, "[]").0.starts_with("/free/package.blood does not say which Blood version it uses.")
+    assert ran(["/free"], 200, "[]").0.starts_with("The Blood version was not checked, because /free/package.blood does not pin one and Blood is not installed here.")
     assert ran(["/free"], 200, "[]").1 == 1
     assert ran(["/free", "--blood-version", "0.0.25"], 200, "[]").1 == 0
+}
+
+test "a version that is too large to compare is an error" {
+    provide { NoBlood } {
+        let huge = "0.0.99999999999999999999999999"
+        assert ran(["/p", "--blood-version", huge.clone()], 200, "[]").1 == 2
+        assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package { toolchain: \"$huge\" }")]) == ("cannot read the version $huge", 1)
+        assert unpinned(["/p", "--blood-version", "0.0.25"], "[]", "[]", [("package.blood", "Package { toolchain: \"$huge\" }")]) == ("cannot read the version $huge", 1)
+    }
 }
 
 test "a wrong command line ends with status 2" {

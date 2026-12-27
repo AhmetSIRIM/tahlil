@@ -14,7 +14,7 @@ layer Unreachable: tahlil.advisory.GitHub {
 
 /// What `tahlil permissions` says about a project, and with `before` about the changes since that lock.
 priv fn permissions(now: str, before: str = "", manifest: str = "caps: []") -> (str, u8) {
-    provide { std.sys.MemFs, Day, Unreachable } {
+    provide { std.sys.MemFs, Day, NoBlood, Unreachable } {
         try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.write_text("/p/package.blood", "Package { name: \"p\", $manifest }")?
@@ -41,7 +41,7 @@ test "lists what each package may do" {
 }
 
 test "a folder in the place of a lock is an error" {
-    provide { std.sys.MemFs, Day, Unreachable } {
+    provide { std.sys.MemFs, Day, NoBlood, Unreachable } {
         std.sys.Fs.make_dir_all("/p/package.lock")?
         std.sys.write_text("/p/package.blood", "Package { name: \"p\", caps: [] }")?
         std.sys.Fs.make_dir_all("/q")?
@@ -156,7 +156,7 @@ test "a damaged or missing older lock is an error" {
         assert permissions(locked("a", fields)).1 == 1 && permissions("none", locked("a", fields)).1 == 1
     }
     assert permissions("none", "", "caps: 1").1 == 1 && permissions("none", "", "caps: [.Net, .Foo]").1 == 1
-    provide { std.sys.MemFs, Day, Unreachable } {
+    provide { std.sys.MemFs, Day, NoBlood, Unreachable } {
         std.sys.write_text("/package.blood", "Package { name: \"p\" }")?
         assert (try run(["permissions", "--since", "/no.lock", "/"])) is .Err(Failure { status: 1, .. })
         for line in ["permissions --since", "permissions --since /a --since /b", "permissions --since --help", "--since /a", "permissions --blood-version 0.0.25", "permissions a b"] {
@@ -174,7 +174,7 @@ test "permissions are shown even if the project does not approve them" {
 }
 
 test "every package of the project without limits is named" {
-    provide { std.sys.MemFs, Day, Unreachable } {
+    provide { std.sys.MemFs, Day, NoBlood, Unreachable } {
         for folder in ["a", "b", "c", "d"] { std.sys.Fs.make_dir_all("/w/$folder")? }
         for (path, text) in [
             ("/w/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\", \"d\"] }"), ("/w/a/package.blood", "Package { name: \"a\", caps: [] }"),

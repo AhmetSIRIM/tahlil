@@ -100,6 +100,22 @@ fn texts(root: Root, field: str) -> Vec<str> fails { tahlil.Failure } {
     }
 }
 
+/// The folder that came as one piece: the nearest one with a `.git`, or that of the project. All of it can come from a stranger.
+pub fn Root.checkout(root: Root) -> str needs { std.sys.Fs } {
+    let at = root.folder.clone()
+    while at != "" {
+        let is_there = try {
+            let _ = std.sys.Fs.stat(std.path.join(at, ".git"))?
+            true
+        } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+        if is_there { return at }
+        let above = std.path.parent(at) ?? ""
+        if above == at { break }
+        at = above
+    }
+    root.folder.clone()
+}
+
 /// The Blood version that a project asks for, or `.None` if it does not say.
 pub fn Root.toolchain(root: Root) -> Option<str> fails { tahlil.Failure } {
     let .Some(version) = tahlil.project.text(root, "toolchain")? else { return .None }
