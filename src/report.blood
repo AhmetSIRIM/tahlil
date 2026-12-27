@@ -1,0 +1,71 @@
+namespace tahlil
+
+/// An advisory that holds for the version in use, or may hold for it.
+@derive(Eq, Show)
+pub struct Finding {
+    pub advisory: tahlil.advisory.Advisory
+    /// The versions with a fix, as the advisory names them. Empty if it names none.
+    pub fixed: str
+    /// Set if the advisory does not say in a readable way which versions it is about.
+    pub unclear: bool
+}
+
+/// Picks the advisories that are about this version, the most severe first.
+pub fn find(advisories: Vec<tahlil.advisory.Advisory>, version: semver.Version) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for advisory in advisories {
+        let fixed: Vec<str> = []
+        let inside = false
+        let unclear = advisory.affected.is_empty()
+        for part in advisory.affected {
+            match tahlil.advisory.match_range(part.range, version) {
+                .Inside => {
+                    inside = true
+                    if part.fixed != "" && !fixed.contains(part.fixed) { fixed.push(part.fixed.clone()) }
+                }
+                .Outside => {}
+                .Unclear => { unclear = true }
+            }
+        }
+        if inside || unclear {
+            out.push(Finding { advisory: advisory.clone(), fixed: std.text.join(fixed, ", "), unclear: !inside })
+        }
+    }
+    out.sort_by_key(|f| f.advisory.severity.rank())
+    out
+}
+
+/// The report about the Blood version of a project.
+pub fn write_report(version: str, findings: Vec<Finding>) -> str {
+    let out: str = ""
+    for i in 0..findings.len() {
+        let f = findings[i]
+        out.push("Vulnerability #${i + 1}: ${f.advisory.id} (${f.advisory.severity.word()})\n")
+        out.push("    ${printable(f.advisory.summary)}\n")
+        out.push("  More info: https://github.com/$BLOOD_REPOSITORY/security/advisories/${f.advisory.id}\n")
+        out.push("  Found in:  Blood $version${if f.unclear { ", maybe: the advisory does not say clearly which versions it is about" } else { "" }}\n")
+        out.push("  Fixed in:  ${if f.fixed == "" { "not known" } else { "Blood ${printable(f.fixed)}" }}\n\n")
+    }
+    out.push(summary(version, findings))
+    out.push("\n$NOT_CHECKED")
+    out
+}
+
+priv fn summary(version: str, findings: Vec<Finding>) -> str {
+    let unclear: u64 = 0
+    for f in findings { if f.unclear { unclear += 1 } }
+    let known = findings.len() - unclear
+    if findings.is_empty() { return "No known vulnerabilities found in Blood $version.\n" }
+    let out: str = ""
+    if known > 0 { out.push("Blood $version has ${count(known)}.\n") }
+    if unclear > 0 { out.push("tahlil cannot tell whether Blood $version has ${count(unclear)}${if known > 0 { " more" } else { "" }}.\n") }
+    out
+}
+
+priv fn count(n: u64) -> str { if n == 1 { "1 known vulnerability" } else { "$n known vulnerabilities" } }
+
+priv const NOT_CHECKED: str = """
+    This does not mean that the project is safe. tahlil only compared its Blood version with the
+    advisories that Blood has published. It did not look at packages or at the code.
+
+    """

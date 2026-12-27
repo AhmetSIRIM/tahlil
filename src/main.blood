@@ -1,3 +1,98 @@
 namespace tahlil
 
-pub fn main() -> u8 { 0 }
+pub const VERSION: str = "0.1.0"
+
+/// The repository that publishes the advisories about Blood itself.
+const BLOOD_REPOSITORY: str = "anomalyco/blood"
+
+/// The exit status if something was found, as in govulncheck. 1 is an error and 2 a wrong command line.
+const FOUND: u8 = 3
+
+priv const USAGE: str = """
+    Usage: tahlil [options] [folder]
+
+    Looks for known vulnerabilities in the Blood version that a project uses. Without a folder, it
+    looks at the project in the current one.
+
+      --blood-version <version>  The version to check, instead of the one that the project pins.
+      -h, --help                 Print this help.
+      --version                  Print the version of tahlil.
+
+    tahlil asks GitHub with curl. GH_TOKEN or GITHUB_TOKEN raises the limit for requests.
+
+    Status 0: nothing was found. 1: tahlil could not do its work. 2: the command line is wrong.
+    3: there is a known vulnerability, or an advisory that tahlil cannot compare.
+
+    """
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, tahlil.advisory.GitHub.Curl } {
+        try {
+            let (report, status) = run(std.os.args())?
+            std.sys.Stdio.write_out(report)?
+            status
+        } catch {
+            Failure { message, status } => {
+                std.sys.Stdio.eprintln("tahlil: ${printable(message)}")
+                status
+            }
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("tahlil: ${printable(path)}: $kind")
+                1
+            }
+        }
+    }
+}
+
+struct Input {
+    folder: str = "."
+    blood_version: str = ""
+    help: bool = false
+    version: bool = false
+}
+
+fn parse_args(args: Vec<str>) -> Input fails { Failure } {
+    let input = Input {}
+    let folders: u64 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        match arg {
+            "--help" | "-h" => { input.help = true }
+            "--version" => { input.version = true }
+            "--blood-version" => {
+                input.blood_version = if i < args.len() { args[i].clone() } else { "" }
+                i += 1
+                if !tahlil.project.is_version(input.blood_version) {
+                    fail Failure.usage("--blood-version needs a version such as 0.0.25")
+                }
+            }
+            _ => {
+                if arg.starts_with("-") { fail Failure.usage("unknown option: $arg, see tahlil --help") }
+                folders += 1
+                if folders > 1 || arg == "" { fail Failure.usage("tahlil takes one folder, see tahlil --help") }
+                input.folder = arg
+            }
+        }
+    }
+    input
+}
+
+/// Does what the arguments ask for. Gives the text to print and the exit status.
+fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, tahlil.advisory.GitHub } fails { Failure } {
+    let input = parse_args(args)?
+    if input.help { return (USAGE, 0) }
+    if input.version { return ("tahlil $VERSION\n", 0) }
+    let root = tahlil.project.find_root(input.folder)?
+    let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
+    let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
+    let findings = find(tahlil.advisory.fetch_advisories(BLOOD_REPOSITORY)?, parsed)
+    (write_report(version, findings), if findings.is_empty() { 0 } else { FOUND })
+}
+
+priv fn pinned_version(root: tahlil.project.Root) -> str fails { Failure } {
+    root.toolchain()? ?? fail Failure {
+        message: "${root.path} does not say which Blood version it uses. Add `toolchain: \"X.Y.Z\"` to it, or give --blood-version",
+    }
+}

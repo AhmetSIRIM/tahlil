@@ -1,0 +1,79 @@
+namespace tahlil
+
+priv const LINES: str = """
+    [{"ghsa_id":"GHSA-aaaa-aaaa-1111","state":"published","severity":"low","summary":"Small","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.22","patched_versions":"0.0.23"}]},
+     {"ghsa_id":"GHSA-aaaa-aaaa-2222","state":"published","severity":"critical","summary":"Bad \\u001b[31m","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.24","patched_versions":null}]}]
+    """
+
+/// GitHub with one answer for everything.
+layer OneAnswer(status: u64, body: str): tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        tahlil.advisory.Response { status, headers: [], body: body.clone() }
+    }
+}
+
+priv fn ran(args: Vec<str>, status: u64, body: str) -> (str, u8) {
+    provide { std.sys.MemFs, OneAnswer(status, body) } {
+        try {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.Fs.make_dir_all("/free")?
+            std.sys.write_text("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.22\" }")?
+            std.sys.write_text("/free/package.blood", "Package { name: \"p\" }")?
+            run(args)?
+        } catch {
+            Failure { message, status: code } => (message, code)
+            std.sys.IoError { path, .. } => ("io: $path", 99)
+        }
+    }
+}
+
+test "the report names each vulnerability, the worst first" {
+    let (report, status) = ran(["/p"], 200, LINES)
+    assert status == 3
+    assert report.starts_with("""
+        Vulnerability #1: GHSA-aaaa-aaaa-2222 (critical)
+            Bad ?[31m
+          More info: https://github.com/anomalyco/blood/security/advisories/GHSA-aaaa-aaaa-2222
+          Found in:  Blood 0.0.22
+          Fixed in:  not known
+
+        Vulnerability #2: GHSA-aaaa-aaaa-1111 (low)
+            Small
+          More info: https://github.com/anomalyco/blood/security/advisories/GHSA-aaaa-aaaa-1111
+          Found in:  Blood 0.0.22
+          Fixed in:  Blood 0.0.23
+
+        Blood 0.0.22 has 2 known vulnerabilities.
+        """)
+}
+
+test "a clean result never says that the project is safe" {
+    let (report, status) = ran(["--blood-version", "0.0.25", "/p"], 200, LINES)
+    assert status == 0
+    assert report.starts_with("No known vulnerabilities found in Blood 0.0.25.\n")
+    assert report.contains("This does not mean that the project is safe.")
+}
+
+test "an advisory that cannot be compared is not a clean result" {
+    let (report, status) = ran(["/p"], 200, LINES.replace("<= 0.0.22", "old ones").replace("<= 0.0.24", "<= 0.0.1"))
+    assert status == 3
+    assert report.contains("tahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability.\n")
+    let (both, _) = ran(["/p"], 200, LINES.replace("<= 0.0.22", "old ones"))
+    assert both.contains("Blood 0.0.22 has 1 known vulnerability.\ntahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability more.\n")
+}
+
+test "without an answer there is no result" {
+    assert ran(["/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
+    assert ran(["/free"], 200, "[]").0.starts_with("/free/package.blood does not say which Blood version it uses.")
+    assert ran(["/free"], 200, "[]").1 == 1
+    assert ran(["/free", "--blood-version", "0.0.25"], 200, "[]").1 == 0
+}
+
+test "a wrong command line ends with status 2" {
+    for line in ["--unknown", "a b", "", "--blood-version", "--blood-version new"] { assert ran(line.split(" "), 200, "[]").1 == 2 }
+    assert ran(["--help"], 500, "").1 == 0 && ran(["--version"], 500, "") == ("tahlil $VERSION\n", 0)
+}
+
+test "text from strangers cannot steer a terminal" {
+    assert printable("a\u{1b}[2Jb\u{9b}c\nd\u{202e}e\u{200b}é🩸") == "a?[2Jb?c?d?e?é🩸"
+}

@@ -1,0 +1,22 @@
+namespace tahlil
+
+/// Hides control characters and characters that change the direction of text. File contents and advisories come
+/// from strangers, and a terminal would act on them.
+pub fn printable(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if is_hidden(c) { out.push("?") } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+priv fn is_hidden(c: u32) -> bool {
+    c < 0x20
+        || (c >= 0x7f && c < 0xa0)
+        || c == 0x061c
+        || (c >= 0x200b && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202e)
+        || (c >= 0x2060 && c <= 0x206f)
+        || c == 0xfeff
+        || (c >= 0xe0000 && c <= 0xe007f)
+}
