@@ -82,7 +82,7 @@ test "reads advisories and leaves out withdrawn ones" {
         affected: [Affected { package: "Blood", range: "<= 1.0.0", fixed: "1.0.1" }],
     }]
     assert problem("[]") == "0 advisories, 0 left out"
-    assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"2026-12-26T00:00:00Z\"")}]") == "0 advisories, 1 left out"
+    assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"2026-12-26T00:00:00Z\"")}]") == "1 advisories, 0 left out"
     for state in ["withdrawn", "closed", "draft", "triage"] {
         assert problem("[$ONE, ${ONE.replace("published", state)}]") == "1 advisories, 1 left out"
     }

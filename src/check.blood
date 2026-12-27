@@ -46,6 +46,8 @@ pub enum Doubt {
     OwnVersion
     /// The advisory is about something in the repository that has another name.
     Name
+    /// GitHub calls the advisory published and withdrawn at the same time.
+    Withdrawn
 }
 
 /// A component that an advisory is about, or may be about.
@@ -138,6 +140,10 @@ priv fn compare(advisory: tahlil.advisory.Advisory, components: Vec<Component>, 
             if !applies { continue }
             if why is .Some { doubt = why } else if target is .Perhaps { doubt = .Some(.Name) } else { inside = true }
             if part.fixed != "" && seen.insert_str_view(part.fixed) { fixed.push(part.fixed.clone()) }
+        }
+        if advisory.is_disputed && (inside || doubt is .Some) {
+            inside = false
+            doubt = .Some(.Withdrawn)
         }
         if inside { places.push(Place { label: component.label.clone(), doubt: .None }) }
         else if doubt is .Some { places.push(Place { label: component.label.clone(), doubt }) }

@@ -26,6 +26,8 @@ pub struct Advisory {
     pub summary: str
     pub severity: Severity
     pub affected: Vec<Affected>
+    /// Whether GitHub calls it published and withdrawn at the same time.
+    pub is_disputed: bool = false
 }
 
 /// An answer that is not a list of advisories.
@@ -51,18 +53,21 @@ pub fn parse_advisories(body: str) -> Listing fails { NotAdvisories } {
     for i in 0..answer.len() {
         let .Some(item) = answer.at_view(i) else { fail NotAdvisories { message: "it is not a list" } }
         let advisory = read_advisory(item)?
-        if is_in_force(item)? { out.advisories.push(advisory) } else { out.left_out += 1 }
+        advisory.is_disputed = is_withdrawn(item)?
+        if is_published(item)? { out.advisories.push(advisory) } else { out.left_out += 1 }
     }
     out
 }
 
-priv fn is_in_force(item: std.json.Value) -> bool fails { NotAdvisories } {
-    let withdrawn = optional_text(item, "withdrawn_at")?
-    if withdrawn != "" && !is_time(withdrawn) {
-        fail NotAdvisories { message: "an advisory was withdrawn at a strange time" }
-    }
+priv fn is_withdrawn(item: std.json.Value) -> bool fails { NotAdvisories } {
+    let time = optional_text(item, "withdrawn_at")?
+    if time != "" && !is_time(time) { fail NotAdvisories { message: "an advisory was withdrawn at a strange time" } }
+    time != ""
+}
+
+priv fn is_published(item: std.json.Value) -> bool fails { NotAdvisories } {
     match need_text(item, "state")? {
-        "published" => withdrawn == ""
+        "published" => true
         "withdrawn" | "closed" | "draft" | "triage" => false
         _ => fail NotAdvisories { message: "an advisory has an unknown `state`" }
     }

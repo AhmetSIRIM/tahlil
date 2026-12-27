@@ -58,6 +58,7 @@ priv fn reason(doubt: Doubt) -> str {
         .Tag => "GitHub does not show that this version is the commit in package.lock."
         .OwnVersion => "Its tag is not affected, but the version in its own manifest may be."
         .Name => "The advisory names something else in the same repository."
+        .Withdrawn => "GitHub says that the advisory is published and also that it was withdrawn."
     }
 }
 
@@ -68,6 +69,7 @@ priv fn doubts(findings: Vec<Finding>) -> str {
         (Doubt.Range, "without clear versions"), (Doubt.Commit, "about a package that is not pinned to a version"),
         (Doubt.Tag, "about a package whose version is not sure"), (Doubt.OwnVersion, "about a package with two versions"),
         (Doubt.Name, "about something else in the repository"),
+        (Doubt.Withdrawn, "both published and withdrawn"),
     ] {
         let n: u64 = 0
         for f in findings { if !f.is_sure() && f.has_doubt(doubt) { n += 1 } }

@@ -250,6 +250,16 @@ test "a fixed version in front of the range proves nothing" {
     }
 }
 
+test "an advisory that is published and withdrawn at once stays open" {
+    let text = advisory("1111", "", "< 1.3.0", "1.3.0").replace("\"state\":", "\"withdrawn_at\":\"0000-00-00T00:00:00Z\",\"state\":")
+    for (tag, open) in [("v1.2.0", true), ("v1.3.0", false)] {
+        let pin = dep("a", "https://github.com/o/r", "ref: \"refs/tags/$tag\"")
+        let (report, status, _) = looked_at("Lock { deps: [$pin] }", [NONE, ("o/r", "[$text]")], [(tag.clone(), "identical")])
+        assert status == 0 && report.contains("cannot tell about 1 advisory: 1 both published and withdrawn.\n") == open
+        assert report.contains("Maybe in:  a@${tag[1..]}. GitHub says that the advisory is published and also that it was withdrawn.\n") == open
+    }
+}
+
 test "the summary names every kind of doubt" {
     let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v2.0.0\"")}${dep("b", "https://github.com/o/r", "")}] }"
     let (report, _, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")])
