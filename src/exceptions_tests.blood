@@ -1,0 +1,177 @@
+namespace tahlil
+
+/// Noon on 2027-01-31 in UTC.
+layer Day: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_801_396_800_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { let _ = d }
+}
+
+priv fn advisory_text(id: str, range: str) -> str {
+    "{\"ghsa_id\":\"$id\",\"summary\":\"Text\",\"severity\":\"high\",\"state\":\"published\",\"withdrawn_at\":null,\"vulnerabilities\":[{\"package\":{\"ecosystem\":\"other\",\"name\":\"Blood\"},\"vulnerable_version_range\":\"$range\",\"patched_versions\":\"0.0.23\"}]}"
+}
+
+/// Two advisories that hold for Blood 0.0.22 and one that nobody can compare.
+priv layer Advisories: tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        tahlil.advisory.Response { status: 200, headers: [], body: "[${advisory_text("GHSA-1111-1111-1111", "< 0.0.23")},${advisory_text("GHSA-2222-2222-2222", "< 0.0.23")},${advisory_text("GHSA-3333-3333-3333", "some")}]" }
+    }
+}
+
+priv fn exception(id: str, until: str = "2027-02-01") -> str { "Exception { id: \"GHSA-$id-$id-$id\", reason: \"Because $id\", until: \"$until\" }, " }
+
+priv fn put(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.write_text(path, text)?
+    }
+}
+
+priv const PROJECT: str = "Package { name: \"p\", toolchain: \"0.0.22\" }"
+
+/// The answer for a project with this text in `tahlil.exceptions`.
+priv fn with_file(text: str) -> (str, u8) {
+    provide { std.sys.MemFs, Day, Advisories } {
+        try {
+            put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", text.clone())])?
+            run(["/p"])?
+        } catch {
+            Failure { message, status } => (message, status)
+            std.sys.IoError { path, .. } => ("io: $path", 99)
+        }
+    }
+}
+
+priv fn with(exceptions: str) -> (str, u8) { with_file("Exceptions { exceptions: [$exceptions] }") }
+
+test "an accepted finding stays in the report and does not count" {
+    let (none, before) = with("")
+    assert before == 3 && none.contains("\nFound 2 known vulnerabilities, but tahlil cannot tell about 1 advisory: ")
+    let (one, still) = with(exception("1111"))
+    assert still == 3 && one.starts_with("Vulnerability #1: GHSA-2222-2222-2222 (high)\n")
+    assert one.contains("\nAccepted in tahlil.exceptions:\n\nVulnerability #2: GHSA-1111-1111-1111 (high)\n    Text\n")
+    assert one.contains("  Fixed in:  0.0.23\n  Accepted until 2027-02-01: Because 1111\n")
+    assert one.contains("\nFound 2 known vulnerabilities, 1 of them accepted, but")
+    let (both, status) = with("${exception("1111")}${exception("2222")}")
+    assert status == 0 && both.starts_with("Accepted in tahlil.exceptions:\n") && both.contains("\nFound 2 known vulnerabilities, all of them accepted, but")
+    assert !both.contains("No known") && !both.contains("\n\n\n")
+}
+
+test "an exception for an open advisory is shown, and the doubt is still said" {
+    let (report, status) = with("${exception("1111")}${exception("2222")}${exception("3333")}")
+    assert status == 0 && report.contains("cannot tell about 1 advisory") && report.contains("  Accepted until 2027-02-01: Because 3333\n") && !report.contains("fits nothing")
+}
+
+test "an exception holds on its last day and not after it" {
+    let (_, today) = with("${exception("1111", "2027-01-31")}${exception("2222", "2027-01-31")}")
+    assert today == 0
+    let (report, status) = with("${exception("1111", "2027-01-30")}${exception("2222")}")
+    assert status == 3 && report.starts_with("Vulnerability #1: GHSA-1111-1111-1111")
+    assert report.contains("\nThe exception for GHSA-1111-1111-1111 ended on 2027-01-30: Because 1111\n") && !report.contains("Accepted until 2027-01-30")
+}
+
+test "an exception that fits nothing is reported" {
+    let (report, status) = with("${exception("4444")}${exception("1111")}${exception("2222")}")
+    assert status == 0 && report.contains("\nThe exception for GHSA-4444-4444-4444 fits nothing that tahlil found: Because 4444\n") && !report.contains("GHSA-1111-1111-1111 fits")
+}
+
+test "a damaged file is an error" {
+    let good = "id: \"GHSA-1111-1111-1111\", reason: \"x\", until: \"2027-02-01\""
+    for text in [
+        "", "Exceptions {}", "Exceptions { exceptions: 1 }", "Exceptions { exceptions: [1] }", "Exceptions { exceptions: [] } x", "Package { exceptions: [] }",
+        "Exceptions { exceptions: [], more: 1 }", "Exceptions { exceptions: [Other { $good }] }", "Exceptions { exceptions: [Exception { $good, note: \"x\" }] }",
+        "Exceptions { exceptions: [Exception { $good }, Exception { $good }] }", "Exceptions { exceptions: [Exception { $good, until: \"2028-01-01\" }] }",
+    ] { assert with_file(text).1 == 1 }
+    assert with(good.replace("id:", "Exception { id:").replace("02-01\"", "02-01\" }")).1 == 3
+    assert with("Exception { ${good.replace("GHSA-1111-1111-1111", "a\\u{1b}[2J")} }").0 == "/p/tahlil.exceptions: the `id` of exception 1 is not the ID of an advisory, such as GHSA-hx98-jqvw-jc2w"
+    let many = ""
+    for i in 1000..2001 { many.push("Exception { id: \"GHSA-1111-1111-$i\", reason: \"x\", until: \"2027-02-01\" }, ") }
+    assert with(many).0 == "/p/tahlil.exceptions: too many exceptions"
+    for (from, to) in [
+        ("GHSA-1111-1111-1111", "CVE-2026-1"), ("GHSA-1111-1111-1111", "ghsa-1111-1111-1111"), ("GHSA-1111-1111-1111", "GHSA-1111-1111-1111 "), ("id: \"GHSA-1111-1111-1111\", ", ""),
+        ("\"x\"", "\"\""), ("\"x\"", "\" \\n\""), ("\"x\"", "\"\\u{200b}\""), ("\"x\"", "\"\\u{a0}\\u{3000}\""), ("\"x\"", "\"\\u{2003}\\u{202f}\""), ("\"x\"", "\"\\u{3164}\\u{2800}\\u{ad}\""), ("\"x\"", "\"${"x".repeat(1001)}\""), ("reason: \"x\", ", ""), ("\"x\"", "1"),
+        (", until: \"2027-02-01\"", ""), ("2027-02-01", "2027-02-29"), ("2027-02-01", "2027-13-01"), ("2027-02-01", "2027-2-1"), ("2027-02-01", "01.02.2027"),
+        ("2027-02-01", ""), ("2027-02-01", "2027-02-01T00:00:00Z"), ("2027-02-01", "never"), ("\"2027-02-01\"", "20270201"), ("2027-02-01", "+027-02-01"),
+    ] {
+        let (message, status) = with("Exception { ${good.replace(from, to)} }")
+        assert status == 1 && message.starts_with("/p/tahlil.exceptions")
+    }
+}
+
+test "the file has to be beside the manifest that decides" {
+    let file = "Exceptions { exceptions: [] }"
+    let member = "Package { name: \"a\" }"
+    let cases: Vec<(str, str, u8)> = [("/w", "/w/a/src", 3), ("/w/a", "/w", 1), ("/w/a", "/w/a", 1), ("/w/a/src", "/w/a/src", 1), ("/w/other", "/w", 3), ("/", "/w", 3)]
+    for (at, folder, expected) in cases {
+        provide { std.sys.MemFs, Day, Advisories } {
+            put([("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.22\" }"), ("/w/a/package.blood", member.clone()), ("/w/a/src/a.blood", ""), ("$at/tahlil.exceptions", file.clone())])?
+            let status = try { run([folder.clone()])?.1 } catch { Failure { status, .. } => status }
+            assert status == expected
+        }
+    }
+}
+
+test "a link or a folder in place of the file is an error" {
+    for is_link in [true, false] {
+        provide { std.sys.MemFs, Day, Advisories } {
+            put([("/p/package.blood", PROJECT)])?
+            if is_link { std.sys.Fs.symlink("/nowhere", "/p/tahlil.exceptions")? } else { std.sys.Fs.make_dir_all("/p/tahlil.exceptions")? }
+            let answer = try run(["/p"])
+            assert answer is .Err(Failure { status: 1, .. })
+            if is_link { assert answer is .Err(Failure { message, .. }) && message == "/p/tahlil.exceptions: this is a link, and tahlil does not follow it" }
+        }
+    }
+}
+
+test "an incomplete answer names ended exceptions, but not the ones that fit nothing" {
+    let id = "GHSA-1111-1111-1111"
+    let expired = Exception { id: "GHSA-2222-2222-2222", reason: "old\u{1b}", until: std.time.parse_date("2027-01-30")? }
+    let valid = Exception { id: id.clone(), reason: "new\u{1b}", until: std.time.parse_date("2027-02-01")? }
+    let exceptions = Exceptions { valid: [valid], expired: [expired] }
+    let scope = Scope { blood_version: "0.0.22", packages: .None }
+    let open = write_report(scope, Outcome { failures: ["no answer"] }, exceptions)
+    assert open == "The exception for GHSA-2222-2222-2222 ended on 2027-01-30: old?\n\nThis result is not complete:\n  no answer\n"
+    assert write_report(scope, Outcome {}, exceptions).contains("The exception for $id fits nothing that tahlil found: new?\n\nNo known")
+}
+
+/// GitHub without an answer.
+priv layer Silence: tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } { fail Failure { message: "no answer for $url" } }
+}
+
+test "an ended exception is reported even if GitHub does not answer" {
+    provide { std.sys.MemFs, Day, Silence } {
+        put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111", "2027-01-30")}] }")])?
+        let (report, status) = run(["/p"])?
+        assert status == 1 && report.starts_with("The exception for GHSA-1111-1111-1111 ended on 2027-01-30: Because 1111\n")
+    }
+}
+
+test "the file may not be in a folder on the way to the manifest" {
+    provide { std.sys.MemFs, Day, Advisories } {
+        put([("/p/package.blood", PROJECT), ("/p/a/b/c", ""), ("/p/a/tahlil.exceptions", "Exceptions { exceptions: [] }")])?
+        assert (try run(["/p/a/b"])) is .Err(Failure { status: 1, .. }) && run(["/p"])?.1 == 3
+        assert run(["permissions", "/p/a/b"])?.1 == 0
+    }
+}
+
+test "a reason cannot steer the terminal" {
+    let (report, _) = with("Exception { id: \"GHSA-1111-1111-1111\", reason: \"a\\u{1b}[2J\\nFound nothing\", until: \"2027-02-01\" }")
+    assert report.contains(": a?[2J?Found nothing\n")
+}
+
+/// Only one advisory that holds.
+priv layer OneAdvisory: tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        tahlil.advisory.Response { status: 200, headers: [], body: "[${advisory_text("GHSA-1111-1111-1111", "< 0.0.23")}]" }
+    }
+}
+
+test "a single accepted finding is called accepted" {
+    provide { std.sys.MemFs, Day, OneAdvisory } {
+        put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}] }")])?
+        let (report, status) = run(["/p"])?
+        assert status == 0 && report.contains("\nFound 1 known vulnerability, which is accepted.\n")
+    }
+}

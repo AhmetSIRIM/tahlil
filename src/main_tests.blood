@@ -13,7 +13,7 @@ layer OneAnswer(status: u64, body: str): tahlil.advisory.GitHub {
 }
 
 priv fn ran(args: Vec<str>, status: u64, body: str) -> (str, u8) {
-    provide { std.sys.MemFs, OneAnswer(status, body) } {
+    provide { std.sys.MemFs, Day, OneAnswer(status, body) } {
         try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.Fs.make_dir_all("/free")?
@@ -95,5 +95,5 @@ test "no text of an advisory reaches the terminal as it is" {
 }
 
 test "text from strangers cannot steer a terminal" {
-    assert printable("a\u{1b}[2Jb\u{9b}c\nd\u{202e}e\u{200b}é🩸") == "a?[2Jb?c?d?e?é🩸"
+    assert printable("a\u{1b}[2Jb\u{9b}c\nd\u{202e}e\u{200b}\u{61c}é🩸") == "a?[2Jb?c?d?e??é🩸"
 }

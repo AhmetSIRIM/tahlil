@@ -10,7 +10,7 @@ pub fn printable(text: str) -> str {
     out
 }
 
-priv fn is_hidden(c: u32) -> bool {
+fn is_hidden(c: u32) -> bool {
     c < 0x20
         || (c >= 0x7f && c < 0xa0)
         || c == 0x061c

@@ -22,8 +22,10 @@ priv const USAGE: str = """
 
     tahlil asks GitHub with curl. GH_TOKEN or GITHUB_TOKEN raises the limit for requests.
 
-    Status 0: no known vulnerability was found. 1: tahlil could not do its work. 2: the command line
-    is wrong. 3: there is a known vulnerability.
+    A file tahlil.exceptions beside the manifest can accept an advisory until a day, with a reason.
+
+    Status 0: no known vulnerability was found, or all are accepted. 1: tahlil could not do its work. 2: the command line
+    is wrong. 3: there is a known vulnerability that is not accepted.
 
     """
 
@@ -92,12 +94,13 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
 }
 
 /// Does what the arguments ask for. Gives the text to print and the exit status.
-fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, tahlil.advisory.GitHub } fails { Failure } {
+fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, tahlil.advisory.GitHub } fails { Failure } {
     let input = parse_args(args)?
     if input.help { return (USAGE, 0) }
     if input.version { return ("tahlil $VERSION\n", 0) }
     let root = tahlil.project.find_root(input.folder)?
     if input.permissions { return (show_permissions(root, input.since)?, 0) }
+    let exceptions = read_exceptions(root, input.folder)?
     let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
     let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
     let packages = tahlil.project.locked_packages(root)?
@@ -105,9 +108,9 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, tahlil.advisory.GitHub }
     let components: Vec<Component> = [Component { label: "Blood $version", repository: tahlil.project.BLOOD_REPOSITORY, version: .Some(parsed) }]
     components.append_move(move others)
     let outcome = check(components)
-    if outcome.findings.is_empty() && !outcome.failures.is_empty() { fail Failure { message: std.text.join(outcome.failures, "\n") } }
+    if outcome.findings.is_empty() && exceptions.expired.is_empty() && !outcome.failures.is_empty() { fail Failure { message: std.text.join(outcome.failures, "\n") } }
     let scope = Scope { blood_version: version, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
-    (write_report(scope, outcome), status_of(outcome))
+    (write_report(scope, outcome, exceptions), status_of(outcome, exceptions))
 }
 
 priv fn show_permissions(root: tahlil.project.Root, since: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -119,9 +122,9 @@ priv fn show_permissions(root: tahlil.project.Root, since: str) -> str needs { s
 }
 
 /// An incomplete answer is an error, even if it already holds a vulnerability.
-priv fn status_of(outcome: Outcome) -> u8 {
+priv fn status_of(outcome: Outcome, exceptions: Exceptions) -> u8 {
     if !outcome.failures.is_empty() { return 1 }
-    for f in outcome.findings { if f.is_sure() { return FOUND } }
+    for f in outcome.findings { if exceptions.lets_count(f) { return FOUND } }
     0
 }
 
