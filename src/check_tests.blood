@@ -311,6 +311,26 @@ test "a damaged lock is an error" {
     }
 }
 
+test "a tag without a commit proves nothing" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v1.3.0\", rev: \"v1.3.0\"")}] }"
+    let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")], [("v1.3.0", "identical")])
+    assert status == 0 && report.contains("Maybe in:  a@1.3.0. ")
+}
+
+test "advisories that do not count are added up" {
+    let draft = advisory("1111", "", "< 1.3.0", "1.3.0").replace("published", "closed")
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "")}] }"
+    assert looked_at(lock, [("anomalyco/blood", "[$draft, $draft]"), ("o/r", "[$draft]")]).0.contains("Not counted: 3 advisories that are")
+}
+
+test "a package for tests may not serve the project itself" {
+    let url = "https://github.com/o/r"
+    for (first, expected) in [("", 1u8), ("test_only: true, ", 0u8)] {
+        let lock = "Lock { deps: [${dep("a", url, "${first}deps: [\"b\"]")}${dep("b", url, "test_only: true")}] }"
+        assert looked_at(lock, [NONE, ("o/r", "[]")]).1 == expected
+    }
+}
+
 test "a project that needs packages has to have a lock" {
     for source in [".Blood", "DepSource.Blood", "DepSource.Git { url: \"u\" }", ".Git { url: \"u\", tag: \"v1\" }"] {
         let (message, status, _) = looked_at("none", [NONE], [], "Dep { name: \"a\", source: $source }")
@@ -363,6 +383,7 @@ test "a lock that does not fit the manifest is an error" {
         assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.25\"", blood) == 0
         assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.24\"", blood) == 1
         assert status_for("source: $word", "ref: \"refs/tags/v0.0.25\"", blood) == 1
+        assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.25\", rev: \"v0.0.25\"", blood) == 1
     }
     assert looked_at("Lock { deps: [${dep("a", "", "")}] }", [NONE], [], "Dep { name: \"b\", source: .Blood }").1 == 1
     let needed = "Dep { name: \"a\", source: .Git { $git } }"
@@ -371,6 +392,13 @@ test "a lock that does not fit the manifest is an error" {
     }
     for damaged in ["1", "Dep { name: \"a\", source: .Git { $git, tag: \"v1\", rev: \"v1\" } }", "Dep { name: \"a\", source: .Git { url: \"github:o/r@v1\", branch: \"b\" } }", "Dep { name: \"x\" }", "Dep { name: \"x\", source: .Path { path: \"../x\" } }", "Dep { name: \"a\", source: .Path { path: \"\" } }", "Dep { name: \"a\", source: .New }", "Dep { name: \"a\", source: 1 }", "Dep { source: .Blood }", "Dep { name: \"a\", from: .Blood }", "Other { name: \"a\" }"] {
         assert looked_at("Lock { deps: [] }", [NONE], [], damaged).1 == 1
+    }
+}
+
+test "a folder outside the project is not one of its packages" {
+    provide { std.sys.MemFs, Repositories([NONE], []) } {
+        put_all([("/x/package.blood", "Package { name: \"x\" }"), ("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\", deps: [Dep { name: \"x\", source: .Path { path: \"../x\" } }] }")])?
+        assert (try run(["/p"])) is .Err(Failure { status: 1, .. })
     }
 }
 
