@@ -23,6 +23,9 @@ pub struct Component {
     pub label: str
     pub repository: str
     pub version: Option<semver.Version>
+    /// The version for a reader. Empty if it is not known.
+    pub shown_version: str = ""
+    pub test_only: bool = false
     /// The name of a package. Empty for Blood itself.
     pub name: str = ""
     pub tag: str = ""
@@ -36,7 +39,8 @@ pub struct Component {
 }
 
 /// Why tahlil cannot say whether an advisory holds.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, std.Json, Show)
+@std.Json(rename_all: "snake_case")
 pub enum Doubt {
     /// The advisory does not say clearly which versions it is about.
     Range
@@ -56,6 +60,12 @@ pub enum Doubt {
 @derive(Eq, Show)
 pub struct Place {
     pub label: str
+    /// The name of a package. Empty for Blood itself.
+    pub name: str = ""
+    /// Empty if it is not known.
+    pub version: str = ""
+    pub commit: str = ""
+    pub test_only: bool = false
     pub doubt: Option<Doubt>
 }
 
@@ -65,7 +75,7 @@ pub struct Finding {
     pub advisory: tahlil.advisory.Advisory
     pub places: Vec<Place>
     /// The versions with a fix, as the advisory names them. Empty if it names none.
-    pub fixed: str
+    pub fixed: Vec<str>
 }
 
 /// Whether the advisory holds for at least one component without a doubt.
@@ -155,11 +165,18 @@ priv fn compare(advisory: tahlil.advisory.Advisory, components: Vec<Component>, 
             inside = false
             doubt = .Some(.Withdrawn)
         }
-        if inside { places.push(Place { label: component.label.clone(), doubt: .None }) }
-        else if doubt is .Some { places.push(Place { label: component.label.clone(), doubt }) }
+        if !inside && doubt is .None { continue }
+        places.push(Place {
+            label: component.label.clone(),
+            name: component.name.clone(),
+            version: component.shown_version.clone(),
+            commit: component.commit.clone(),
+            test_only: component.test_only,
+            doubt: if inside { .None } else { doubt },
+        })
     }
     if places.is_empty() { return .None }
-    .Some(Finding { repository: components[0].repository.clone(), advisory: advisory.clone(), places, fixed: std.text.join(fixed, ", ") })
+    .Some(Finding { repository: components[0].repository.clone(), advisory: advisory.clone(), places, fixed })
 }
 
 /// Whether an entry of an advisory is about a component, going by the names.
@@ -282,13 +299,16 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
         let version = tahlil.advisory.parse_version(tag)
         // An empty tag from another package stands for several different ones.
         let tag_version = if is_lent && tag == "" { "several" } else { version_in(tag) }
-        let place = if version is .Some { "${p.name}@${if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }}" }
+        let shown_version = if version is .None { "" } else if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+        let place = if version is .Some { "${p.name}@$shown_version" }
             else if p.commit != "" { "${p.name} at commit ${p.commit[..7]}" }
             else { "${p.name} without a version" }
         let has_own = p.repository != tahlil.project.BLOOD_REPOSITORY && p.version != "" && p.version != UNTOUCHED_VERSION
         out.push(Component {
             label: if p.test_only { "$place (only in tests)" } else { place },
             repository: p.repository.clone(),
+            shown_version,
+            test_only: p.test_only,
             tag: if version is .Some { tag } else { "" },
             version,
             name: p.name.clone(),
@@ -338,3 +358,6 @@ pub fn versions_of(packages: Vec<tahlil.project.Package>) -> Vec<str> {
     }
     out
 }
+
+/// Whether a text from `versions_of` only says that there is no version.
+fn names_no_version(shown: str) -> bool { shown.contains(" ") }

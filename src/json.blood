@@ -1,0 +1,231 @@
+namespace tahlil
+
+/// The number of the format. It goes up if a field changes its meaning or goes away, but not for a new field.
+priv const FORMAT: u64 = 1
+
+/// A run without an error, for a program. Each field is there in every report, so a reader never takes a missing one for
+/// a good answer.
+@derive(std.Json)
+struct CheckJson {
+    format: u64
+    command: str
+    tahlil: str
+    result: Result
+    /// Why the result is not complete, or empty.
+    failures: Vec<str>
+    blood: BloodJson
+    packages: PackagesJson
+    advisories: Vec<AdvisoryJson>
+    exceptions: ExceptionsJson
+    /// Null if the result is not complete, because the missing answers could hold more.
+    left_out: Option<u64>
+    note: str
+}
+
+/// The first of these that holds. None of them means that a project is safe.
+@derive(Copy, std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+enum Result {
+    Vulnerable
+    Incomplete
+    CannotTell
+    /// Some packages are not on GitHub, and nothing else is known.
+    NotAllChecked
+    Accepted
+    NoneKnown
+}
+
+@derive(std.Json)
+struct BloodJson {
+    version: Option<str>
+    /// `project`, `option` or `installed`.
+    source: Option<str>
+    program: Option<str>
+}
+
+@derive(std.Json)
+struct PackagesJson {
+    lock: bool
+    count: u64
+    not_on_github: Vec<str>
+}
+
+@derive(std.Json)
+struct AdvisoryJson {
+    id: str
+    url: str
+    severity: str
+    summary: str
+    /// In the words of the advisory, one for each of its entries that says it. Null if none does.
+    fixed: Option<Vec<str>>
+    state: Result
+    places: Vec<PlaceJson>
+    exception: Option<ExceptionJson>
+}
+
+@derive(std.Json)
+struct PlaceJson {
+    kind: str
+    name: str
+    version: Option<str>
+    commit: Option<str>
+    test_only: bool
+    doubt: Option<Doubt>
+}
+
+@derive(std.Json)
+struct ExceptionJson { id: str, reason: str, until: str }
+
+@derive(std.Json)
+struct ExceptionsJson {
+    ended: Vec<ExceptionJson>
+    /// Null if the result is not complete, because the missing answers could name them.
+    unused: Option<Vec<ExceptionJson>>
+}
+
+pub fn write_json(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> str {
+    let complete = is_complete(scope, outcome)
+    let failures = outcome.failures.clone()
+    if scope.blood.missing != "" { failures.push(scope.blood.missing.clone()) }
+    let blood = scope.blood.clone()
+    encode(CheckJson {
+        format: FORMAT,
+        command: "check",
+        tahlil: VERSION,
+        result: result_of(scope, outcome, exceptions),
+        failures,
+        blood: BloodJson { version: filled(blood.version), source: filled(blood.source), program: filled(blood.program) },
+        packages: PackagesJson { lock: scope.packages is .Some, count: scope.packages ?? 0, not_on_github: scope.elsewhere.clone() },
+        advisories: [advisory_json(f, exceptions) for f in outcome.findings],
+        exceptions: ExceptionsJson {
+            ended: [exception_json(e) for e in exceptions.expired],
+            unused: if complete { .Some([exception_json(e) for e in exceptions.valid if !outcome.names(e.id)]) } else { .None },
+        },
+        left_out: if complete { .Some(outcome.left_out) } else { .None },
+        note: NOT_CHECKED.replace("\n", " ").trim().clone(),
+    })
+}
+
+fn result_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> Result {
+    let states: Vec<Result> = [state_of(f, exceptions) for f in outcome.findings]
+    if states.contains(Result.Vulnerable) { return .Vulnerable }
+    if !is_complete(scope, outcome) { return .Incomplete }
+    if states.contains(Result.CannotTell) { return .CannotTell }
+    if !scope.elsewhere.is_empty() { return .NotAllChecked }
+    if states.is_empty() { .NoneKnown } else { .Accepted }
+}
+
+priv fn state_of(f: Finding, exceptions: Exceptions) -> Result {
+    if exceptions.lets_count(f) { return .Vulnerable }
+    if f.is_sure() { .Accepted } else { .CannotTell }
+}
+
+priv fn advisory_json(f: Finding, exceptions: Exceptions) -> AdvisoryJson {
+    let exception = exceptions.find(f.advisory.id)
+    AdvisoryJson {
+        id: f.advisory.id.clone(),
+        url: advisory_url(f),
+        severity: if f.advisory.severity is .Unknown { "unknown" } else { f.advisory.severity.word() },
+        summary: f.advisory.summary.clone(),
+        fixed: if f.fixed.is_empty() { .None } else { .Some(f.fixed.clone()) },
+        state: state_of(f, exceptions),
+        places: [place_json(place) for place in f.places],
+        exception: if exception is .Some(e) { .Some(exception_json(e)) } else { .None },
+    }
+}
+
+priv fn place_json(place: Place) -> PlaceJson {
+    let is_blood = place.name == ""
+    PlaceJson {
+        kind: if is_blood { "blood" } else { "package" },
+        name: if is_blood { "Blood" } else { place.name.clone() },
+        version: filled(place.version),
+        commit: filled(place.commit),
+        test_only: place.test_only,
+        doubt: place.doubt,
+    }
+}
+
+priv fn exception_json(e: Exception) -> ExceptionJson { ExceptionJson { id: e.id.clone(), reason: e.reason.clone(), until: std.time.format_date(e.until) } }
+
+priv fn filled(text: str) -> Option<str> { if text == "" { .None } else { .Some(text.clone()) } }
+
+/// Only ASCII, so that no text from a stranger can steer a terminal.
+fn encode<T: std.Json>(value: T) -> str {
+    "${std.json.encode_pretty_with(value, std.json.PrettyOptions { escape_non_ascii: true }).replace("\u{7f}", "\\u007f")}\n"
+}
+
+@derive(std.Json)
+struct PermissionsJson {
+    format: u64
+    command: str
+    tahlil: str
+    /// Whether there was an older `package.lock` to compare with.
+    compared: bool
+    packages: Vec<RightsJson>
+    /// The packages of the project that have no `caps`, so they may do everything.
+    unlimited: Vec<str>
+    note: str
+}
+
+@derive(std.Json)
+struct RightsJson {
+    name: str
+    version: Option<str>
+    commit: Option<str>
+    test_only: bool
+    caps: Vec<str>
+    allow_ffi: bool
+    /// What is new since the older `package.lock`, or null if there is none to compare with.
+    since: Option<SinceJson>
+}
+
+@derive(std.Json)
+struct SinceJson {
+    change: Change
+    older_version: Option<str>
+    older_commit: Option<str>
+    new_caps: Vec<str>
+    new_allow_ffi: bool
+}
+
+/// What each package may do. `before` holds the packages of an older lock.
+fn write_permissions_json(before: Option<Vec<tahlil.project.Package>>, packages: Vec<tahlil.project.Package>, open: Vec<str>) -> str {
+    let versions = versions_of(packages)
+    let compared = if before is .Some(old) { compare_packages(old, packages) } else { [] }
+    let out: Vec<RightsJson> = []
+    for i in 0..packages.len() {
+        let p = packages[i].clone()
+        out.push(RightsJson {
+            name: p.name.clone(),
+            version: version_only(versions[i]),
+            commit: filled(p.commit),
+            test_only: p.test_only,
+            caps: p.rights.caps.clone(),
+            allow_ffi: p.rights.allows_c,
+            since: if before is .Some { .Some(since_json(compared[i])) } else { .None },
+        })
+    }
+    encode(PermissionsJson {
+        format: FORMAT,
+        command: "permissions",
+        tahlil: VERSION,
+        compared: before is .Some,
+        packages: move out,
+        unlimited: open.clone(),
+        note: NOTES.replace("\n", " "),
+    })
+}
+
+priv fn since_json(c: Compared) -> SinceJson {
+    SinceJson {
+        change: c.change,
+        older_version: version_only(c.older),
+        older_commit: filled(c.older_commit),
+        new_caps: [word.clone() for word in c.added if word != C_CODE],
+        new_allow_ffi: c.added.contains(C_CODE),
+    }
+}
+
+/// A shown version, or `.None` if it only says that there is none.
+priv fn version_only(shown: str) -> Option<str> { if names_no_version(shown) { .None } else { filled(shown) } }

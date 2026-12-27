@@ -3,7 +3,7 @@ namespace tahlil
 /// Blood allows no longer names for packages.
 priv const MAX_NAME_LEN: u64 = 128
 
-priv const C_CODE: str = "C code"
+const C_CODE: str = "C code"
 
 /// What a package may do, in the words of `caps`, and `C code` for `allow_ffi`.
 fn permissions_of(package: tahlil.project.Package) -> Vec<str> {
@@ -34,39 +34,91 @@ pub fn list_permissions(packages: Vec<tahlil.project.Package>, open: Vec<str>) -
     out
 }
 
-/// The permissions that packages have now but did not have before, as Markdown for a pull request.
-pub fn compare_permissions(before: Vec<tahlil.project.Package>, now: Vec<tahlil.project.Package>, open: Vec<str>) -> str {
+/// What happened to a package between two locks. If the source or the use is new, all its permissions are.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+enum Change {
+    Added
+    OtherSource
+    /// It was only there for tests before.
+    OutOfTests
+    OtherVersion
+    /// The version is the same, or there is none on both sides. A tag can move, and `v1.0.0` and `1.0.0` can be two tags.
+    OtherCommit
+    /// The locks show no other version or commit, but the hash is another one.
+    OtherContent
+    /// The locks show no other version, commit or hash.
+    NoneSeen
+}
+
+struct Compared {
+    change: Change
+    /// The version and the commit before, or empty if the package is new.
+    older: str = ""
+    older_commit: str = ""
+    /// Permissions that it did not have before.
+    added: Vec<str>
+}
+
+/// Compares each package with the one of the same name in an older lock.
+fn compare_packages(before: Vec<tahlil.project.Package>, now: Vec<tahlil.project.Package>) -> Vec<Compared> {
     let places = Map.new<str, u64>()
     for i in 0..before.len() { places.insert(before[i].name.clone(), i) }
     let older = versions_of(before)
     let versions = versions_of(now)
-    let rows: str = ""
+    let out: Vec<Compared> = []
     for k in 0..now.len() {
         let p = now[k].clone()
-        let old: Option<(tahlil.project.Package, str)> = if (try places.get(p.name)) is .Ok(i) { .Some((before[i].clone(), older[i].clone())) } else { .None }
-        let (known, change) = compare_package(old, p, in_code(versions[k]))
-        let added: Vec<str> = [in_code(word) for word in permissions_of(p) if !known.contains(word)]
-        let mark = if p.test_only { " (only in tests)" } else { "" }
-        if !added.is_empty() { rows.push("| ${in_code(p.name)}$mark | $change | ${std.text.join(added, ", ")} |\n") }
+        let .Ok(i) = try places.get(p.name) else {
+            out.push(Compared { change: .Added, added: permissions_of(p) })
+            continue
+        }
+        let old = before[i].clone()
+        let change = change_of(old, older[i], p, versions[k])
+        let known: Vec<str> = if change is .OtherSource || change is .OutOfTests { [] } else { permissions_of(old) }
+        out.push(Compared { change, older: older[i].clone(), older_commit: old.commit.clone(), added: [word.clone() for word in permissions_of(p) if !known.contains(word)] })
+    }
+    out
+}
+
+priv fn change_of(before: tahlil.project.Package, older: str, now: tahlil.project.Package, version: str) -> Change {
+    if !before.has_same_source(now) { return .OtherSource }
+    if before.test_only && !now.test_only { return .OutOfTests }
+    let same: Change = if before.hash == now.hash { .NoneSeen } else { .OtherContent }
+    let has_moved = before.commit != "" && now.commit != "" && before.commit != now.commit
+    let (had_none, has_none) = (names_no_version(older), names_no_version(version))
+    if older == version || (had_none && has_none) { return if has_moved { .OtherCommit } else { same } }
+    // Without a version tag on one side, the names differ although the package stayed at the same commit.
+    if before.commit != "" && before.commit == now.commit && (had_none || has_none) { same } else { .OtherVersion }
+}
+
+/// The permissions that packages have now but did not have before, as Markdown for a pull request.
+pub fn compare_permissions(before: Vec<tahlil.project.Package>, now: Vec<tahlil.project.Package>, open: Vec<str>) -> str {
+    let versions = versions_of(now)
+    let compared = compare_packages(before, now)
+    let rows: str = ""
+    for k in 0..now.len() {
+        let c = compared[k]
+        if c.added.is_empty() { continue }
+        let version = in_code(versions[k])
+        let change = match c.change {
+            .Added => "new, $version"
+            .OtherSource => "now from another place, $version"
+            .OutOfTests => "no longer only in tests, $version"
+            .NoneSeen | .OtherContent if c.older_commit == now[k].commit => version
+            // The names can look the same: for a moved tag, for commits that begin alike, and for long versions.
+            _ if in_code(c.older) != version => "${in_code(c.older)} to $version"
+            .OtherCommit => "now another commit, $version"
+            .OtherVersion => "now another version, $version"
+            .NoneSeen | .OtherContent => version
+        }
+        let mark = if now[k].test_only { " (only in tests)" } else { "" }
+        rows.push("| ${in_code(now[k].name)}$mark | $change | ${std.text.join([in_code(word) for word in c.added], ", ")} |\n")
     }
     let out: str = if rows == "" { "No package in package.lock asks for new permissions.\n" } else { "### New permissions\n\n| Package | Version | New |\n|---|---|---|\n$rows" }
     out.push("\n$NOTES\n")
     if !open.is_empty() { out.push("\n$OPEN_PACKAGES ${std.text.join([in_code(name) for name in open], ", ")}\n") }
     out
-}
-
-/// The permissions that a package already had, and what happened to it.
-priv fn compare_package(old: Option<(tahlil.project.Package, str)>, now: tahlil.project.Package, version: str) -> (Vec<str>, str) {
-    let .Some((before, old_version)) = old else { return ([], "new, $version") }
-    if !before.has_same_source(now) { return ([], "now from another place, $version") }
-    if before.test_only && !now.test_only { return ([], "no longer only in tests, $version") }
-    let older = in_code(old_version)
-    let has_moved = before.commit != "" && now.commit != "" && before.commit != now.commit
-    // The names are the same for a tag that was moved, for `v1.0.0` and `1.0.0`, and for commits that begin alike.
-    if older == version && has_moved { return (permissions_of(before), "now another commit, $version") }
-    // Without a version tag on one side, the names differ although the package stayed at the same commit.
-    let is_same = older == version || (before.commit == now.commit && (older.starts_with("`commit ") || version.starts_with("`commit ")))
-    (permissions_of(before), if is_same { version.clone() } else { "$older to $version" })
 }
 
 /// Text from strangers as a code span in a Markdown table. GitHub makes no links or mentions in it, and the signs
@@ -91,6 +143,6 @@ fn shorten(text: str) -> str {
     out
 }
 
-priv const NOTES: str = "C code can do everything, whatever else is listed. Every package can also use what your code hands to it.\nThis comes from package.lock, so the packages of the project itself are not in it.\nWhether your project approves this is not checked here. Blood does that when it builds."
+const NOTES: str = "C code can do everything, whatever else is listed. Every package can also use what your code hands to it.\nThis comes from package.lock, so the packages of the project itself are not in it.\nWhether your project approves this is not checked here. Blood does that when it builds."
 
 priv const OPEN_PACKAGES: str = "These packages of the project have no `caps`, so they may do everything:"

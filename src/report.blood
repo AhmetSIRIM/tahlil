@@ -5,7 +5,9 @@ namespace tahlil
 pub struct Blood {
     /// Empty if it is not known.
     pub version: str = ""
-    /// The installed program that said it. Empty if the project or the command line did.
+    /// `project`, `option` or `installed`, or empty if there is no version.
+    pub source: str = ""
+    /// The installed program that said it.
     pub program: str = ""
     /// Why the version is not known.
     pub missing: str = ""
@@ -44,7 +46,7 @@ pub fn write_report(scope: Scope, outcome: Outcome, exceptions: Exceptions = Exc
     let notes = exceptions.expired.len()
     for e in exceptions.expired { out.push("The exception for ${e.id} ended on ${std.time.format_date(e.until)}: ${printable(e.reason)}\n") }
     // Without all answers, the lines below would claim more than tahlil knows.
-    if !outcome.failures.is_empty() || scope.blood.missing != "" {
+    if !is_complete(scope, outcome) {
         if notes > 0 { out.push("\n") }
         out.push("This result is not complete:\n")
         for failure in outcome.failures { out.push("  ${printable(failure)}\n") }
@@ -70,16 +72,21 @@ pub fn write_report(scope: Scope, outcome: Outcome, exceptions: Exceptions = Exc
     out
 }
 
+/// Whether all questions got an answer, even if it is an unclear one.
+pub fn is_complete(scope: Scope, outcome: Outcome) -> bool { outcome.failures.is_empty() && scope.blood.missing == "" }
+
+fn advisory_url(f: Finding) -> str { "https://github.com/${f.repository}/security/advisories/${f.advisory.id}" }
+
 priv fn write_finding(mut out: str, f: Finding, exception: Option<Exception>) {
     out.push("${f.advisory.id} (${f.advisory.severity.word()})\n")
     out.push("    ${printable(f.advisory.summary)}\n")
-    out.push("  More info: https://github.com/${f.repository}/security/advisories/${f.advisory.id}\n")
+    out.push("  More info: ${advisory_url(f)}\n")
     let sure: Vec<str> = [printable(place.label) for place in f.places if place.doubt is .None]
     if !sure.is_empty() { out.push("  Found in:  ${std.text.join(sure, ", ")}\n") }
     for place in f.places {
         if place.doubt is .Some(doubt) { out.push("  Maybe in:  ${printable(place.label)}. ${reason(doubt)}\n") }
     }
-    out.push("  Fixed in:  ${if f.fixed == "" { "not known" } else { printable(f.fixed) }}\n")
+    out.push("  Fixed in:  ${if f.fixed.is_empty() { "not known" } else { printable(std.text.join(f.fixed, ", ")) }}\n")
     if exception is .Some(e) { out.push("  Accepted until ${std.time.format_date(e.until)}: ${printable(e.reason)}\n") }
     out.push("\n")
 }
@@ -132,7 +139,7 @@ priv fn origin(blood: Blood) -> str {
 
 priv fn count(n: u64, one: str, more: str) -> str { "$n ${if n == 1 { one } else { more }}" }
 
-priv const NOT_CHECKED: str = """
+const NOT_CHECKED: str = """
     This does not mean that the project is safe. tahlil only compares versions with the advisories
     that Blood and the packages have published on GitHub. It does not look at the code.
 

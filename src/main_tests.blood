@@ -117,6 +117,7 @@ test "a version that is too large to compare is an error" {
 
 test "a wrong command line ends with status 2" {
     for line in ["--unknown", "a b", "", "--blood-version", "--blood-version new"] { assert ran(line.split(" "), 200, "[]").1 == 2 }
+    assert ran(["--json", "/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
     assert ran(["--help"], 500, "").1 == 0 && ran(["--version"], 500, "") == ("tahlil $VERSION\n", 0)
 }
 

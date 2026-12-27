@@ -7,7 +7,7 @@ layer NoBlood: Machine {
 }
 
 /// A computer where Blood prints a line, or fails if there is none.
-priv layer Prints(line: str): Machine {
+layer Prints(line: str): Machine {
     fn find(name: str, project: str) -> Option<Program> fails { Failure } { .Some(Program { path: "/bin/$name" }) }
     fn version_line(program: Program) -> str fails { Failure } {
         if line == "" { fail Failure { message: "`${program.path} --version` ends with an error" } }
@@ -31,9 +31,9 @@ priv layer Answers(blood: str, package: str): tahlil.advisory.GitHub {
     }
 }
 
-priv const OLD: str = "[{\"ghsa_id\":\"GHSA-1111-1111-1111\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":[{\"package\":{\"name\":\"NAME\"},\"vulnerable_version_range\":\"<= 1.0.0\",\"patched_versions\":\"1.0.1\"}]}]"
+const OLD: str = "[{\"ghsa_id\":\"GHSA-1111-1111-1111\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":[{\"package\":{\"name\":\"NAME\"},\"vulnerable_version_range\":\"<= 1.0.0\",\"patched_versions\":\"1.0.1\"}]}]"
 
-priv fn lock() -> str { "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}] }" }
+fn lock() -> str { "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}] }" }
 
 fn unpinned(args: Vec<str>, blood: str, package: str, files: Vec<(str, str)>) -> (str, u8) needs { Machine } {
     provide { std.sys.MemFs, Day, Answers(blood, package) } {

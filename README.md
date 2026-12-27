@@ -154,6 +154,48 @@ tahlil permissions --since /tmp/older.lock
 A package counts as new if it now comes from another repository or folder, or if it was only for tests before. This
 command asks nobody, and what it finds does not change the status.
 
+## Reports for programs
+
+With `--json`, tahlil and `tahlil permissions` print one JSON document instead of text. The exit status stays the same.
+`--help` and `--version` still print text. On an error, there is no document at all, only a message on stderr.
+
+| Field | Meaning |
+|---|---|
+| `format` | `1`. It goes up if a field changes its meaning or goes away. New fields and new words can come at any time, so take a word that you do not know for a bad one. |
+| `command`, `tahlil`, `note` | `check` or `permissions`, the version of tahlil, and what the report does not mean. |
+| `result` | The first of these that is true: `vulnerable`, `incomplete`, `cannot_tell`, `not_all_checked` (some packages are not on GitHub), `accepted`, `none_known`. |
+| `failures` | Why the result is not complete. Empty if tahlil got all answers. |
+| `blood` | The version, or `null` if it is not known, and its `source`: `project`, `option` or `installed`. For `installed`, `program` is the path of that Blood. |
+| `packages` | Whether there is a `lock`, how many packages it has, and the names of those that are `not_on_github` and so were not checked. If the result is not complete, others can be unchecked, too: see `failures`. |
+| `advisories` | Each with a `state`: `vulnerable`, `accepted` or `cannot_tell`. `fixed` lists the versions with the fix in the words of the advisory, or is `null` if it names none for these packages. `severity` can be `unknown`. `places` names the packages, or Blood, that it holds for. A `doubt` says why tahlil cannot tell. `exception` is the one that names it and has not ended, or `null`. |
+| `exceptions` | Those that have `ended`, and those that are `unused`. If the result is not complete, `unused` is `null`, because tahlil does not know. |
+| `left_out` | How many advisories are withdrawn, closed or not published yet. `null` if the result is not complete. |
+
+| `doubt` | Meaning |
+|---|---|
+| `range` | The advisory does not say clearly which versions it is about. |
+| `commit` | The package is not pinned to a version, and GitHub does not show that it has the fix. |
+| `tag` | GitHub does not show that the version is the commit in `package.lock`. |
+| `own_version` | The tags of the commit and the manifest of the package do not rule out an affected version. |
+| `name` | The advisory names something else in the same repository. |
+| `withdrawn` | GitHub calls the advisory published and withdrawn at the same time. |
+
+To let only a result through in which nothing is open, look at the exit status and at `result`, and not at the number of
+advisories:
+
+```sh
+tahlil --json > report.json &&
+  jq -e '.result == "none_known" or .result == "accepted"' report.json ||
+  exit 1
+```
+
+`tahlil permissions --json` lists each package with its `caps` and `allow_ffi`, and the packages of the project without
+`caps` as `unlimited`. A version is always that of the Git tag. `compared` says whether there was an older lock. With
+`--since`, each package also has `since`, with `new_caps`, `new_allow_ffi`, the older version and commit, and a `change`:
+`added`, `other_source`, `out_of_tests`, `other_version`, `other_commit` (with the same version or without any),
+`other_content` (no other version or commit can be seen, but the hash is another one) or `none_seen` (no difference in
+version, commit or hash that can be compared).
+
 ## What a clean result means
 
 It means that no published advisory names your versions. It does not mean that your project is safe. tahlil does not
