@@ -119,13 +119,16 @@ priv fn read_package(record: tahlil.data.Record) -> Package fails { tahlil.data.
     }
 }
 
+/// More than this only happens in files that want to fill the report.
+priv const MAX_NAME_LEN: u64 = 200
+
 /// Letters, digits and `_`, `-`, `.`, as in Blood. Anything else could look like a part of the report.
 priv fn is_package_name(text: str) -> bool {
     for i in 0..text.len() {
         let c = text.byte(i)
         if !(std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.') { return false }
     }
-    text != ""
+    text != "" && text.len() <= MAX_NAME_LEN
 }
 
 fn is_hex(text: str, len: u64) -> bool {

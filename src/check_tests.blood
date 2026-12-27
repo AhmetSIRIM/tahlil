@@ -303,6 +303,7 @@ test "a damaged lock is an error" {
         "Lock { schema_version: 2, deps: [] }", "Lock { packages: [] }", "Lock { deps: [${dep("a", "", "")}, ${dep("a", "", "")}] }", "Lock { deps: [${dep("a", "", "test_only: maybe")}] }",
         "Lock { deps: [${dep("a", "", "grants: []")}] }", "Lock { deps: [${dep("a", "", "commit: \"abc\", rev: \"$COMMIT\"")}] }", "Lock { deps: [${dep("a", "", "commit: \"\"")}] }",
         "Lock { deps: [${dep("a", "", "deps: [\"b\"]")}] }", "Lock { deps: [${dep("a", "", "commit: \"$COMMIT\", rev: \"0000000000000000000000000000000000000000\"")}] }",
+        "Lock { deps: [${dep("a", "", "commit: \"${COMMIT.replace("8", "g")}\"")}] }", "Lock { deps: [${dep("a", "", "").replace("name: \"a\"", "name: \"${"a".repeat(201)}\"")}] }",
         "Lock { deps: [${dep("a", "", "").replace("blake3:", "sha256:")}] }", "Lock { deps: [${dep("a", "", "").replace("blake3:0", "blake3:")}] }",
     ] {
         let (_, status, requests) = looked_at(lock, [NONE])
