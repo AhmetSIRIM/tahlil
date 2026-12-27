@@ -42,7 +42,7 @@ pub enum Doubt {
     Commit
     /// The tag is not the commit in `package.lock`, so the version proves nothing.
     Tag
-    /// The package's own version is or may be one that the advisory is about, but its tag is not.
+    /// The package's own version is or may be one that the advisory is about, but its tag or commit is not.
     OwnVersion
     /// The advisory is about something in the repository that has another name.
     Name
@@ -169,22 +169,26 @@ priv fn aim(component: Component, part: tahlil.advisory.Affected, names: Set<str
 priv fn judge(component: Component, part: tahlil.advisory.Affected, mut commits: Commits) -> (bool, Option<Doubt>)
     needs { tahlil.advisory.GitHub } {
     let .Some(version) = component.version else {
-        return if commits.has_fix(component.commit, part) { (false, .None) } else { (true, .Some(.Commit)) }
+        if !commits.has_fix(component.commit, part) { return (true, .Some(.Commit)) }
+        // The tag of the fix can belong to another package of the repository.
+        return if component.is_old_by_manifest(part) { (true, .Some(.OwnVersion)) } else { (false, .None) }
     }
     match tahlil.advisory.match_range(part.range, version) {
         .Inside => (true, .None)
         .Unclear => (true, .Some(.Range))
         .Outside => {
-            if component.own_version != "" && may_be_in(part.range, component.own_version) { return (true, .Some(.OwnVersion)) }
+            if component.is_old_by_manifest(part) { return (true, .Some(.OwnVersion)) }
             if component.tag != "" && !(commits.ask(component.tag, component.commit) is .Same) { return (true, .Some(.Tag)) }
             (false, .None)
         }
     }
 }
 
-priv fn may_be_in(range: str, version: str) -> bool {
-    let .Some(parsed) = tahlil.advisory.parse_version(version) else { return true }
-    !(tahlil.advisory.match_range(range, parsed) is .Outside)
+/// Whether an entry is or may be about the version in the package's own manifest.
+priv fn Component.is_old_by_manifest(c: Component, part: tahlil.advisory.Affected) -> bool {
+    if c.own_version == "" { return false }
+    let .Some(parsed) = tahlil.advisory.parse_version(c.own_version) else { return true }
+    !(tahlil.advisory.match_range(part.range, parsed) is .Outside)
 }
 
 /// What GitHub said about commits of one repository, so that no question is asked twice.

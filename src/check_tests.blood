@@ -101,9 +101,26 @@ test "a package with a tag of its own does not take the version of another one" 
     let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
     let own = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("b", url, "ref: \"refs/tags/b-v0.5.0\"")}] }"
     assert looked_at(own, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+    let branch = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("b", url, "ref: \"refs/heads/main\"")}] }"
+    assert looked_at(branch, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
     // With such a tag on the commit, nobody knows which one a third package goes by.
     let third = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("c", url, "ref: \"refs/tags/c-v0.5.0\"")}${dep("b", url, "")}] }"
     assert looked_at(third, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+}
+
+test "a package without a version of its own tag is also compared by its manifest" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    // `v1.0.0` can be the tag of another package, so it does not show that `b` has the fix.
+    let tags: Vec<(str, str)> = [("v2.0.0", "identical"), ("v1.0.0", "ahead")]
+    for (first, pin) in [("v2.0.0", "ref: \"refs/tags/b-v0.5.0\""), ("v2.0.0", "ref: \"refs/heads/main\""), ("a-v2.0.0", "path: \"b\"")] {
+        for (version, open) in [("0.5.0", true), ("1.0.0", false), ("odd", true)] {
+            let lock = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/$first\"")}${dep("b", url, "$pin, version: \"$version\"")}] }"
+            let (report, status, _) = looked_at(lock, known, tags)
+            assert status == 0 && report.contains("but the version in its own manifest may be.\n") == open
+            assert report.contains("No known vulnerabilities found.\n") != open
+        }
+    }
 }
 
 test "a commit is only fixed if the fixed version is part of its history" {
@@ -219,7 +236,7 @@ test "a tag that is no longer the locked commit proves nothing" {
 test "a package with another version than its tag is not clean" {
     let entry = "LockedDep { name: \"a\", url: \"https://github.com/o/r\", version: \"1.2.0\", hash: \"$HASH\", ref: \"refs/tags/v3.0.0\", commit: \"$COMMIT\", path: \"libs/a\" }"
     let (report, _, _) = looked_at("Lock { deps: [$entry] }", [NONE, ("o/r", "[${advisory("1111", "a", "< 1.5.0", "1.5.0")}]")], [("v3.0.0", "identical")])
-    assert report.contains("Maybe in:  a@3.0.0. Its tag is not affected, but the version in its own manifest may be.\n")
+    assert report.contains("Maybe in:  a@3.0.0. Its tag or commit is not affected, but the version in its own manifest may be.\n")
 }
 
 test "two packages with one tag but different commits are both looked up" {
@@ -320,6 +337,13 @@ test "a damaged lock is an error" {
     ] {
         let (_, status, requests) = looked_at(lock, [NONE])
         assert status == 1 && requests == 0
+    }
+}
+
+test "every name that Blood allows is accepted" {
+    let longest = "a".repeat(128)
+    for name in [longest, "ui.app", "_a-b", "A.b_c-9"] {
+        assert looked_at("Lock { deps: [${dep(name, "", "")}] }", [NONE]).1 == 0
     }
 }
 
