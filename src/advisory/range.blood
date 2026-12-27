@@ -28,7 +28,14 @@ pub fn match_range(range: str, version: semver.Version) -> Match {
     if held == limits.len() { return .Inside }
     if limits.len() == 1 || is_span(limits) { return .Outside }
     if limits.len() == 2 && has_both_ends(limits) { return .Unclear }
+    if limits.len() == 2 && is_between(version, limits[0].version, limits[1].version) { return .Unclear }
     if held == 0 { .Outside } else { .Unclear }
+}
+
+/// Two versions can be a list, or the first and the last one with the vulnerability.
+priv fn is_between(version: semver.Version, a: semver.Version, b: semver.Version) -> bool {
+    let first = version.cmp_precedence(a)
+    first == b.cmp_precedence(version)
 }
 
 priv struct Limit {
