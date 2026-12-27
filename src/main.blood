@@ -14,6 +14,7 @@ priv const USAGE: str = """
 
       --blood-version <version>  The version to check, instead of the one that the project pins or
                                  that is installed.
+      --within <folder>          Look for no project above this folder, and start no program from it.
       --json                     Print one JSON document instead of text.
       -h, --help                 Print this help.
       --version                  Print the version of tahlil.
@@ -60,6 +61,7 @@ struct Input {
     json: bool = false
     permissions: bool = false
     since: str = ""
+    within: str = ""
 }
 
 fn parse_args(args: Vec<str>) -> Input fails { Failure } {
@@ -80,6 +82,12 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
                 if !tahlil.project.is_version(input.blood_version) || tahlil.advisory.parse_version(input.blood_version) is .None {
                     fail Failure.usage("--blood-version needs a version such as 0.0.25")
                 }
+            }
+            "--within" => {
+                if input.within != "" { fail Failure.usage("--within was given twice") }
+                input.within = if i < args.len() { args[i].clone() } else { "" }
+                i += 1
+                if input.within == "" || input.within.starts_with("-") { fail Failure.usage("--within needs a folder") }
             }
             "--since" => {
                 if input.since != "" { fail Failure.usage("--since was given twice") }
@@ -103,7 +111,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
 fn find_curl(args: Vec<str>) -> Option<Program> needs { std.sys.Fs, Machine } fails { Failure } {
     let input = parse_args(args)?
     if input.help || input.version || input.permissions { return .None }
-    Machine.find("curl", tahlil.project.find_root(input.folder)?.checkout())?
+    Machine.find("curl", tahlil.project.find_root(input.folder, input.within)?.checkout())?
 }
 
 /// Does what the arguments ask for. Gives the text to print and the exit status.
@@ -111,7 +119,7 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     let input = parse_args(args)?
     if input.help { return (USAGE, 0) }
     if input.version { return ("tahlil $VERSION\n", 0) }
-    let root = tahlil.project.find_root(input.folder)?
+    let root = tahlil.project.find_root(input.folder, input.within)?
     if input.permissions { return (show_permissions(root, input)?, 0) }
     let blood = blood_of(root, input.blood_version)?
     let parsed = tahlil.advisory.parse_version(blood.version)

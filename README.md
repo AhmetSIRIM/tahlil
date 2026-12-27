@@ -55,6 +55,10 @@ with:
 tahlil --blood-version 0.0.22
 ```
 
+Like Blood, tahlil also looks for the project in the folders above. Give `--within <checkout>` if you do not trust the
+project, or if the checkout can be without one: the search then ends at that folder, and tahlil starts no `curl` or
+`blood` from inside of it.
+
 | Status | Meaning |
 |--:|---|
 | 0 | No known vulnerability was found, or [all are accepted](#accepting-a-vulnerability). The report still says if tahlil could not tell about an advisory. |

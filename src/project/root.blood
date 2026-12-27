@@ -9,19 +9,33 @@ pub struct Root {
     pub folder: str
     pub path: str
     pub manifest: tahlil.data.Record
+    /// The folder that the search did not leave, or empty if there was no limit.
+    pub limit: str = ""
 }
 
 /// Finds the manifest that Blood would use in this folder. Like Blood, it looks in the folders above, too, and
-/// prefers a workspace if the package belongs to it.
-pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
-    let start = try {
+/// prefers a workspace if the package belongs to it. It does not look above `limit`, if there is one.
+pub fn find_root(folder: str, limit: str = "") -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
+    let start = real_folder(folder)?
+    let top = if limit == "" { "/" } else { real_folder(limit)? }
+    if top != "/" && start != top && !start.starts_with("$top/") { fail tahlil.Failure { message: "$folder is not inside $limit" } }
+    let root = search(folder, start, top)?
+    if limit != "" { root.limit = top }
+    root
+}
+
+/// The path of a folder without links. Without this, a wrong name would check the project above.
+priv fn real_folder(folder: str) -> str needs { std.sys.Fs } fails { tahlil.Failure } {
+    try {
         let path = std.sys.Fs.resolve(folder)?
-        // Without this, a wrong name would check the project above.
         if !(std.sys.Fs.stat(path)?.kind is .Dir) { fail std.sys.io(.NotDir, folder) }
         path
     } catch {
         std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$folder: $kind" }
     }
+}
+
+priv fn search(folder: str, start: str, top: str) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
     let package: Option<Root> = .None
     let at = start.clone()
     loop {
@@ -36,12 +50,12 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
         }
         if package is .None { package = read_manifest(at, "package.blood")? }
         let above = std.path.parent(at) ?? ""
-        if above == "" || above == at { break }
+        if at == top || above == "" || above == at { break }
         at = above
     }
     match move package {
         .Some(found) => alone(found)?
-        .None => fail tahlil.Failure { message: "$folder: no package.blood or workspace.blood here or in a folder above" }
+        .None => fail tahlil.Failure { message: "$folder: no package.blood or workspace.blood here or in a folder above${if top == "/" { "" } else { ", up to $top" }}" }
     }
 }
 
@@ -105,8 +119,14 @@ fn texts(root: Root, field: str) -> Vec<str> fails { tahlil.Failure } {
     }
 }
 
-/// The folder that came as one piece: the nearest one with a `.git`, or that of the project. All of it can come from a stranger.
+/// The folder that came as one piece: the nearest one with a `.git`, or that of the project. The limit of the search is
+/// one as well, and the larger folder counts. All of it can come from a stranger.
 pub fn Root.checkout(root: Root) -> str needs { std.sys.Fs } {
+    let folder = repository_around(root)
+    if root.limit != "" && root.limit.len() < folder.len() { root.limit.clone() } else { folder }
+}
+
+priv fn repository_around(root: Root) -> str needs { std.sys.Fs } {
     let at = root.folder.clone()
     while at != "" {
         let is_there = try {

@@ -17,7 +17,7 @@ test "a program is not used if tahlil cannot tell where it is from" {
             assert Machine.find("curl", "/p")? == .Some(Program { path: "/bin/curl", env: ["HOME=/h", "PATH=/bin:/usr"] })
             assert Machine.find("blood", "/p")? is .None
             assert (try Machine.find("curl", "/gone")) is .Err(Failure { message, .. }) && message.starts_with("cannot follow the way to the program /bin/curl: ")
-            assert (try Machine.find("curl", "/bin")) is .Err(Failure { message, .. }) && message == "the program `curl` is /bin/curl, and the way to it leads through /bin, which is the project or the Git repository around it. tahlil runs nothing from there, so put another `curl` first in PATH"
+            assert (try Machine.find("curl", "/bin")) is .Err(Failure { message, .. }) && message == "the program `curl` is /bin/curl, and the way to it leads through /bin, which is the project or the Git repository around it, or the folder of --within. tahlil runs nothing from there, so put another `curl` first in PATH"
         }
     }
 }
@@ -128,4 +128,16 @@ test "no text of an advisory reaches the terminal as it is" {
 
 test "text from strangers cannot steer a terminal" {
     assert printable("a\u{1b}[2Jb\u{9b}c\nd\u{202e}e\u{200b}\u{61c}é🩸") == "a?[2Jb?c?d?e??é🩸"
+}
+
+test "--within needs a folder, and holds for permissions as well" {
+    for args in ["--within", "--within --json", "--within /p --within /p"] {
+        let (message, status) = ran(args.split(" "), 200, "[]")
+        assert status == 2 && message.starts_with("--within ")
+    }
+    for start in ["", "permissions "] {
+        assert ran("$start--within /p /p".split(" "), 200, "[]").1 == 0
+        let (message, status) = ran("$start--within /free /p".split(" "), 200, "[]")
+        assert status == 1 && message == "/p is not inside /free"
+    }
 }

@@ -31,7 +31,7 @@ pub layer Machine.Local: Machine needs { std.sys.Env, std.sys.Fs, std.sys.Proces
         let inside = try { is_inside(path, project)? } catch {
             std.sys.IoError { kind, .. } => fail Failure { message: "cannot follow the way to the program $path: $kind" }
         }
-        if inside { fail Failure { message: "the program `$name` is $path, and the way to it leads through $project, which is the project or the Git repository around it. tahlil runs nothing from there, so put another `$name` first in PATH" } }
+        if inside { fail Failure { message: "the program `$name` is $path, and the way to it leads through $project, which is the project or the Git repository around it, or the folder of --within. tahlil runs nothing from there, so put another `$name` first in PATH" } }
         .Some(Program { path, env: env_without(project) })
     }
 

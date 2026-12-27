@@ -1,5 +1,28 @@
 namespace tahlil.project
 
+test "the search does not leave its limit" {
+    provide { std.sys.MemFs } {
+        for folder in ["/out/in/p/src", "/out/in/empty", "/out/inner", "/out/in/p/.git", "/out/in/q"] { std.sys.Fs.make_dir_all(folder)? }
+        for path in ["/out/package.blood", "/out/in/p/package.blood", "/out/in/q/package.blood"] { std.sys.write_text(path, "Package { name: \"p\" }")? }
+        assert find_root("/out/in/empty")?.folder == "/out"
+        assert (try find_root("/out/in/empty", "/out/in")) is .Err(tahlil.Failure { message, .. }) && message == "/out/in/empty: no package.blood or workspace.blood here or in a folder above, up to /out/in"
+        assert (try find_root("/out/inner", "/out/in")) is .Err(tahlil.Failure { message, .. }) && message == "/out/inner is not inside /out/in"
+        for wrong in ["/gone", "/out/package.blood", "/out/in/p/src"] { assert (try find_root("/out/in/p", wrong)).is_err() }
+        // A workspace above the limit does not count, and one at the limit does.
+        std.sys.write_text("/out/workspace.blood", "Workspace { members: [\"in/p\"] }")?
+        assert find_root("/out/in/p/src")?.folder == "/out"
+        assert find_root("/out/in/p/src", "/out/in")?.folder == "/out/in/p"
+        for limit in ["/out", "/"] { assert find_root("/out/in/p/src", limit)?.folder == "/out" }
+        // No program comes from the limit or from the repository, whichever is larger.
+        assert find_root("/out/in/p", "/out/in")?.checkout() == "/out/in" && find_root("/out/in/p", "/out/in/p")?.checkout() == "/out/in/p"
+        std.sys.Fs.make_dir_all("/out/.git")?
+        assert find_root("/out/in/p", "/out/in")?.checkout() == "/out/in"
+        assert find_root("/out/in/q", "/out/in")?.checkout() == "/out"
+        std.sys.Fs.symlink("/out/in", "/link")?
+        assert find_root("/link/p", "/link")?.folder == "/out/in/p" && find_root("/out/in/p", "/link")?.checkout() == "/out/in"
+    }
+}
+
 test "a folder that is not there is an error, and not the project above" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/p/src")?
