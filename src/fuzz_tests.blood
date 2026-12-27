@@ -1,0 +1,161 @@
+namespace tahlil
+
+/// A project with a known vulnerability, in this order: manifest, lock, exceptions, answer of GitHub. The exceptions
+/// accept other advisories, so no cut and no missing bracket or quote can make the result clean.
+priv const INPUTS: [str; 4] = [
+    "Package { name: \"p\", toolchain: \"0.0.25\", deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", tag: \"v1.0.0\" } }] }",
+    "Lock { deps: [LockedDep { name: \"a\", url: \"https://github.com/o/r\", ref: \"refs/tags/v1.0.0\", commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\", hash: \"blake3:0000000000000000000000000000000000000000000000000000000000000000\", caps: [.Net] }] }",
+    "Exceptions { exceptions: [Exception { id: \"GHSA-2222-2222-2222\", reason: \"r\", until: \"2027-02-01\" }, Exception { id: \"GHSA-3333-3333-3333\", reason: \"r\", until: \"2027-01-01\" }] }",
+    "HTTP/2 200 \r\ncontent-type: application/json\r\n\r\n[{\"ghsa_id\":\"GHSA-1111-1111-1111\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":[{\"package\":{\"name\":\"a\"},\"vulnerable_version_range\":\"<= 1.0.0\",\"patched_versions\":\"1.0.1\"}]}]",
+]
+
+/// Texts that mean something in one of the inputs.
+priv const WORDS: [str; 24] = [
+    "{", "}", "[", "]", "\"", "\\", ",", ":", ".", "\r\n", "null", "true", "-1", "18446744073709551616", "1e999", "\\ud800", "\\u001b", "\u{202e}",
+    "..", "refs/tags/", ">= 0.0.0", "link: <https://api.github.com/repos/o/r/x>; rel=\"next\"\r\n", "workspace: true", "///",
+]
+
+/// GitHub with one raw answer about packages, and nothing about Blood.
+priv layer RawAnswer(text: str): tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        if url.contains("/compare/") { return tahlil.advisory.Response { status: 200, headers: [], body: "{\"status\":\"identical\"}" } }
+        if url.contains("/anomalyco/blood/") { return tahlil.advisory.Response { status: 200, headers: [], body: "[]" } }
+        try { tahlil.advisory.parse_response(text)? } catch { _ => fail Failure { message: "the answer is not HTTP" } }
+    }
+}
+
+/// What tahlil says about the inputs. An error has no report.
+priv fn told(inputs: Vec<Vec<u8>>, words: Vec<str>) -> (str, u8) {
+    provide { std.sys.MemFs, Day, NoBlood, RawAnswer(std.sys.decode_utf8_lossy(inputs[3])) } {
+        try {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.Fs.write("/p/package.blood", inputs[0])?
+            std.sys.Fs.write("/p/package.lock", inputs[1])?
+            std.sys.Fs.write("/p/tahlil.exceptions", inputs[2])?
+            run(words)?
+        } catch {
+            Failure { status, .. } => ("", status)
+            std.sys.IoError { .. } => ("", 1)
+        }
+    }
+}
+
+priv fn untouched() -> Vec<Vec<u8>> { [std.bytes.of_str(text) for text in INPUTS] }
+
+test "the inputs without damage have a known vulnerability" {
+    let (report, status) = told(untouched(), ["/p"])
+    assert status == 3 && report.contains("Found 1 known vulnerability.\n") && !report.contains("not complete")
+}
+
+test "an input that is cut or lacks a bracket or a quote never gives a clean result" {
+    for k in 0..4 {
+        let input = untouched()[k]
+        for at in 0..input.len() {
+            let cut = untouched()
+            cut[k].truncate(at)
+            assert is_not_clean(told(cut, ["/p"]))
+            if !std.bytes.of_str("{}[]\"").contains(input[at]) { continue }
+            let lacking = untouched()
+            lacking[k].remove(at)?
+            assert is_not_clean(told(lacking, ["/p"]))
+        }
+    }
+}
+
+priv fn is_not_clean(answer: (str, u8)) -> bool { answer.1 == 1 && !answer.0.contains("No known") }
+
+test "small mistakes in the inputs are named" {
+    for (k, old, new, says) in [
+        (0u64, "\"p\"", "\"\\u{fffffffff}\"", ""),
+        (3u64, "HTTP/2 200 ", "HTTP/2", "the answer is not HTTP"),
+        (3u64, "<= 1.0.0", "<=", "tahlil cannot tell about 1 advisory"),
+        (3u64, "content-type: application/json", "link: <https://api.github.com/repos/o/r/x>; rel=\"next\"", "in too many parts"),
+    ] {
+        let inputs = untouched()
+        inputs[k] = std.bytes.of_str(INPUTS[k].replace(old, new))
+        let (report, status) = told(inputs, ["/p"])
+        // Without a report, it is an error.
+        assert report.contains(says) && (report == "") == (says == "") && (report != "" || status == 1)
+    }
+}
+
+test "whatever the inputs hold, the reports agree and hold only printable text" (seed: u64, mut t: std.Tape) {
+    let inputs = untouched()
+    let only_exceptions = true
+    for _ in 0..1 + t.pick(3) {
+        let k = t.pick(4)
+        if k != 2 { only_exceptions = false }
+        change(mut t, mut inputs[k])
+    }
+    let status = agreed(inputs)
+    assert !only_exceptions || status != 0 || std.sys.decode_utf8_lossy(inputs[2]).contains("GHSA-1111-1111-1111")
+}
+
+test "no text of the inputs can steer the terminal or start a line" {
+    for k in 0..4 {
+        for word in ["\\u001b", "\\n", "\\u{1b}", "\u{202e}", "\u{2066}", "\u{1b}", "\u{7f}", "\u{9b}", "\u{2028}", "\n"] {
+            let input = untouched()[k]
+            for at in 0..input.len() {
+                if input[at] != '"' { continue }
+                let inputs = untouched()
+                inputs[k] = [input[i] for i in 0..at + 1]
+                inputs[k].append_move(std.bytes.of_str("${word}NEW"))
+                for i in at + 1..input.len() { inputs[k].push(input[i]) }
+                let _ = agreed(inputs)
+            }
+        }
+    }
+}
+
+/// Without `printable`, because that one is under test here.
+priv fn is_plain(line: str) -> bool {
+    for c in line.chars() {
+        if c < ' ' || (c >= '\u{7f}' && c <= '\u{9f}') || (c >= '\u{2028}' && c <= '\u{202e}') || (c >= '\u{2066}' && c <= '\u{2069}') { return false }
+    }
+    true
+}
+
+/// The status, if both reports say the same in printable lines.
+priv fn agreed(inputs: Vec<Vec<u8>>) -> u8 {
+    let (report, status) = told(inputs, ["/p"])
+    assert status == 0 || status == 1 || status == 3
+    for line in report.split("\n") { assert is_plain(line) && !line.starts_with("NEW") }
+    let (json, same) = told(inputs, ["/p", "--json"])
+    assert same == status && (json == "") == (report == "")
+    if json != "" {
+        for c in json.chars() { assert c == '\n' || (c >= ' ' && c <= '~') }
+        assert (try std.json.decode<std.json.Value>(json)) is .Ok
+        assert json.contains("\n  \"result\": \"vulnerable\"") == (status == 3)
+        assert json.contains("\n  \"result\": \"incomplete\"") == (status == 1)
+        assert json.contains("\n  \"result\": \"cannot_tell\"") == (status == 0 && report.contains("tahlil cannot tell about"))
+        assert json.contains("\n  \"result\": \"none_known\"") == (report.contains("No known vulnerabilities found.\n") && !report.contains("Not on GitHub"))
+    }
+    let (rights, _) = told(inputs, ["permissions", "/p"])
+    for line in rights.split("\n") { assert is_plain(line) && !line.starts_with("NEW") }
+    status
+}
+
+/// A place up to `far` bytes after `start`, or often the next one where a word ends.
+priv fn place(mut t: std.Tape, input: Vec<u8>, start: u64, far: u64) -> u64 {
+    let at = start + t.pick(std.num.min(input.len() - start, far) + 1)
+    if t.bool() { return at }
+    while at < input.len() && (input[at] == '_' || std.text.is_ascii_alnum(input[at])) { at += 1 }
+    at
+}
+
+/// Changes, removes, repeats or adds something at one place.
+priv fn change(mut t: std.Tape, mut input: Vec<u8>) {
+    let at = place(mut t, input, 0, input.len())
+    let end = place(mut t, input, at, if t.bool() { 8 } else { input.len() })
+    let middle: Vec<u8> = match t.pick(5) {
+        0 => []
+        1 => [input[at + i % (end - at)] for i in 0..2 * (end - at)]
+        2 => t.bytes(4)
+        3 => { end = at; t.bytes(4) }
+        _ => { end = at; std.bytes.of_str(WORDS[t.pick(WORDS.len())]) }
+    }
+    let out: Vec<u8> = [input[i] for i in 0..at]
+    out.append_move(middle)
+    for i in end..input.len() { out.push(input[i]) }
+    input = out
+}
