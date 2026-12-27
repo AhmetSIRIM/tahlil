@@ -59,6 +59,13 @@ test "names the version and accepts callbacks of C code" {
     assert long.starts_with("${"a".repeat(128)}... 1.0.0-${"b".repeat(122)}...\n")
 }
 
+test "knows every capability of Blood" {
+    let all = "Fs, Net, Process, Env, Stdio, Tty, Clock, Random, Db, Scheduler"
+    let caps = "caps: [.${all.replace(", ", ", .")}]"
+    let (report, status) = permissions(locked("a", caps), "", caps)
+    assert status == 0 && report.starts_with("a commit 80dccb9\n    $all\n") && !report.contains("have no `caps`")
+}
+
 test "shows only the permissions that are new" {
     let before = "${locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Fs, .Env]")}${locked("b", "caps: [.Net]")}${locked("gone", "caps: [.Net]")}"
     let now = "${locked("a", "ref: \"refs/tags/v1.1.0\", caps: [.Net, .Fs], allow_ffi: true")}${locked("b", "caps: [.Net]")}${locked("c", "caps: [.Tty]")}${locked("d", "")}"
