@@ -338,6 +338,9 @@ func TestTheChecksumsAreThoseOfThisVersion(t *testing.T) {
 	if version == nil {
 		t.Fatal("package.blood has no version")
 	}
+	if own, err := exec.Command("../../tahlil", "--version").Output(); err != nil || string(own) != fmt.Sprintf("tahlil %s\n", version[1]) {
+		t.Errorf("tahlil has another version than package.blood: %s %v", own, err)
+	}
 	release, err := os.ReadFile("../../scripts/release.txt")
 	if err != nil {
 		t.Fatal(err)
