@@ -90,7 +90,7 @@ test "a damaged file is an error" {
     assert with(many).0 == "/p/tahlil.exceptions: too many exceptions"
     for (from, to) in [
         ("GHSA-1111-1111-1111", "CVE-2026-1"), ("GHSA-1111-1111-1111", "ghsa-1111-1111-1111"), ("GHSA-1111-1111-1111", "GHSA-1111-1111-1111 "), ("id: \"GHSA-1111-1111-1111\", ", ""),
-        ("\"x\"", "\"\""), ("\"x\"", "\" \\n\""), ("\"x\"", "\"\\u{200b}\""), ("\"x\"", "\"\\u{a0}\\u{3000}\""), ("\"x\"", "\"\\u{2003}\\u{202f}\""), ("\"x\"", "\"\\u{3164}\\u{2800}\\u{ad}\""), ("\"x\"", "\"\\u{1bca0}\""), ("\"x\"", "\"\\u{fff9}\\u{fffb}\""), ("\"x\"", "\"\\u{e0080}\\u{e0fff}\""), ("\"x\"", "\"\\u{13430}\""), ("\"x\"", "\"${"x".repeat(1001)}\""), ("reason: \"x\", ", ""), ("\"x\"", "1"),
+        ("\"x\"", "\"\""), ("\"x\"", "\" \\n\""), ("\"x\"", "\"\\u{200b}\""), ("\"x\"", "\"\\u{a0}\\u{3000}\""), ("\"x\"", "\"\\u{2003}\\u{202f}\""), ("\"x\"", "\"\\u{3164}\\u{2800}\\u{ad}\""), ("\"x\"", "\"\\u{1bca0}\""), ("\"x\"", "\"\\u{fff9}\\u{fffb}\""), ("\"x\"", "\"\\u{e0080}\\u{e0fff}\""), ("\"x\"", "\"\\u{13430}\""), ("\"x\"", "\"\\u{13441}\\u{13442}\""), ("\"x\"", "\"\\u{1d159}\\u{16fe4}\""), ("\"x\"", "\"${"x".repeat(1001)}\""), ("reason: \"x\", ", ""), ("\"x\"", "1"),
         (", until: \"2027-02-01\"", ""), ("2027-02-01", "2027-02-29"), ("2027-02-01", "2027-13-01"), ("2027-02-01", "2027-2-1"), ("2027-02-01", "01.02.2027"),
         ("2027-02-01", ""), ("2027-02-01", "2027-02-01T00:00:00Z"), ("2027-02-01", "never"), ("\"2027-02-01\"", "20270201"), ("2027-02-01", "+027-02-01"),
     ] {
@@ -166,7 +166,8 @@ priv layer Several: tahlil.advisory.GitHub {
     fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
         let shared = "[${advisory_text("GHSA-5555-5555-5555", "< 2.0.0").replace("\"name\":\"Blood\"", "\"name\":\"\"")}]"
         let own = "[${std.text.join([advisory_text("GHSA-$id-$id-$id", "< 0.0.23") for id in ["1111", "2222", "4444"]], ",")}]"
-        tahlil.advisory.Response { status: 200, headers: [], body: if url.contains("/o/r/") { shared } else { own } }
+        let body = if url.contains("/compare/") { "{\"status\":\"behind\"}" } else if url.contains("/o/r/") { shared } else { own }
+        tahlil.advisory.Response { status: 200, headers: [], body }
     }
 }
 
@@ -175,10 +176,13 @@ test "the summary counts the accepted findings, and each one names all its place
     provide { std.sys.MemFs, Day, Several } {
         put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}] }")])?
         assert run(["/p"])?.0.contains("\nFound 3 known vulnerabilities, 1 of them accepted.\n")
-        put([("/p/package.lock", "Lock { deps: [LockedDep { name: \"a\", $locked }, LockedDep { name: \"b\", $locked }] }"), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("5555")}] }")])?
+        put([("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}${exception("4444")}] }")])?
+        assert run(["/p"])?.0.contains("\nFound 3 known vulnerabilities, 2 of them accepted.\n")
+        let branch = locked.replace("tags/v1.0.0", "heads/main").replace("80dccb9", "90dccb9")
+        put([("/p/package.lock", "Lock { deps: [LockedDep { name: \"a\", $locked }, LockedDep { name: \"b\", $locked }, LockedDep { name: \"c\", $branch }] }"), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("5555")}] }")])?
         let (report, status) = run(["/p"])?
         assert status == 3 && report.contains("\nFound 4 known vulnerabilities, 1 of them accepted.\n")
-        assert report[report.find("Accepted in ") ?? 0..].contains("  Found in:  a@1.0.0, b@1.0.0\n")
+        assert report[report.find("Accepted in ") ?? 0..].contains("  Found in:  a@1.0.0, b@1.0.0\n  Maybe in:  c at commit 90dccb9. ")
     }
 }
 

@@ -101,8 +101,8 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, tahlil.ad
     let root = tahlil.project.find_root(input.folder)?
     if input.permissions { return (show_permissions(root, input.since)?, 0) }
     let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
-    let exceptions = read_exceptions(root, input.folder)?
     let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
+    let exceptions = read_exceptions(root, input.folder)?
     let packages = tahlil.project.locked_packages(root)?
     let (others, elsewhere) = components_of(packages ?? [])
     let components: Vec<Component> = [Component { label: "Blood $version", repository: tahlil.project.BLOOD_REPOSITORY, version: .Some(parsed) }]

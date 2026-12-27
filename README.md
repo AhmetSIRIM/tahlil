@@ -169,7 +169,7 @@ not say in a readable way which versions it is about, tahlil shows it and says s
 not count, but the report mentions them. If GitHub calls an advisory published and withdrawn at the same time, tahlil
 says that it cannot tell.
 
-tahlil only reads the manifests, the lock file and `tahlil.exceptions`. It never builds or runs the project.
+tahlil only reads manifests, lock files and `tahlil.exceptions`. It never builds or runs the project.
 
 ## Why curl
 
