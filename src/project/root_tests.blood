@@ -1,5 +1,14 @@
 namespace tahlil.project
 
+test "a folder that is not there is an error, and not the project above" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/package.blood", "Package {}")?
+        assert find_root("/p/src")?.folder == "/p"
+        for folder in ["/p/gone", "/p/package.blood"] { assert (try find_root(folder)) is .Err(tahlil.Failure { message, .. }) && message.starts_with("$folder: ") }
+    }
+}
+
 test "the checkout is the nearest folder with a .git, or the project" {
     provide { std.sys.MemFs } {
         for folder in ["/repo/.git", "/repo/sub/app", "/repo/module/app", "/alone"] { std.sys.Fs.make_dir_all(folder)? }

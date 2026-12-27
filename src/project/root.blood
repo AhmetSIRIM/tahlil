@@ -14,7 +14,12 @@ pub struct Root {
 /// Finds the manifest that Blood would use in this folder. Like Blood, it looks in the folders above, too, and
 /// prefers a workspace if the package belongs to it.
 pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
-    let start = try { std.sys.Fs.resolve(folder)? } catch {
+    let start = try {
+        let path = std.sys.Fs.resolve(folder)?
+        // Without this, a wrong name would check the project above.
+        if !(std.sys.Fs.stat(path)?.kind is .Dir) { fail std.sys.io(.NotDir, folder) }
+        path
+    } catch {
         std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$folder: $kind" }
     }
     let package: Option<Root> = .None
