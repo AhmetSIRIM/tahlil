@@ -1,0 +1,10 @@
+# Blood build output
+.blood/
+/tahlil
+
+# macOS
+.DS_Store
+
+# Local notes
+CLAUDE.local.md
+/internal/findings.md

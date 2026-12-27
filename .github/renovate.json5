@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "group:allNonMajor"],
+  "labels": ["dependencies"],
+  "dependencyDashboard": false,
+  "customManagers": [
+    {
+      // Renovate does not support Blood, so this tells it where the Blood version is written.
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)(workspace|package)\\.blood$/"],
+      "matchStrings": ["toolchain: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "anomalyco/blood",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      // The version in the manifests and the setup action in the workflow move together.
+      "matchDepNames": ["anomalyco/blood"],
+      "groupName": "Blood",
+      // package.lock names the commit behind the version, and Renovate cannot write it.
+      "prBodyNotes": ["Run `blood pkg lock` with the new version and commit `package.lock` if it changed."]
+    }
+  ]
+}
