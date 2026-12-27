@@ -28,7 +28,7 @@ pub fn is_member(top: str, members: Vec<str>, folder: str) -> bool needs { std.s
 /// Blood ignores members that lead out of the workspace or into its own `.blood` folder.
 priv fn is_usable(path: str) -> bool {
     if path.contains("\0") || path.contains("\\") || path.contains("//") || path.starts_with("/") { return false }
-    if path.len() > 1 && path.byte(1) == ':' { return false }
+    if path.len() > 1 && path.byte(1) == ':' && is_letter(path.byte(0)) { return false }
     for step in path.split("/") { if step == ".." { return false } }
     let first = steps(path)
     if first.is_empty() { return true }
@@ -36,6 +36,8 @@ priv fn is_usable(path: str) -> bool {
     while end > 0 && (first[0].byte(end - 1) == '.' || first[0].byte(end - 1) == ' ') { end -= 1 }
     std.text.ascii_lower_str(first[0][..end].clone()) != ".blood"
 }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
 priv fn steps(path: str) -> Vec<str> { [s.clone() for s in path.split("/") if s != "" && s != "."] }
 

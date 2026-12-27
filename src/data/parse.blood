@@ -123,7 +123,11 @@ priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
     }
     let behind = r.at
     skip_space(mut r)
-    if peek(r) == '{' { return .Record(Record { tag, fields: read_fields(mut r, depth)? }) }
+    if peek(r) == '{' {
+        // Blood takes a brace on the next line for something new.
+        for i in behind..r.at { if is_line_end(r.text.byte(i)) { fail damaged(r, "expected `{` on the line of `$tag`") } }
+        return .Record(Record { tag, fields: read_fields(mut r, depth)? })
+    }
     r.at = behind
     .Name(tag)
 }

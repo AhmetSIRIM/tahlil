@@ -35,7 +35,7 @@ test "source code named workspace.blood is no manifest" {
             put("/b/src/workspace.blood", text)?
             assert found("/b/src") == "/b/package.blood"
         }
-        put("/b/src/workspace.blood", "#!/x\n/// Docs\n. Workspace // c\n{ members: [] }")?
+        put("/b/src/workspace.blood", "#!/x\n/// Docs\n. Workspace { // c\n members: [] }")?
         assert found("/b/src") == "/b/src/workspace.blood"
     }
 }
@@ -54,16 +54,46 @@ test "a manifest that cannot be read is an error" {
     }
 }
 
+test "a workspace that Blood refuses never leaves a package out" {
+    provide { std.sys.MemFs } {
+        put("/w/app/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\" }")?
+        put("/w/ok/package.blood", "Package { name: \"p\" }")?
+        let accepted: Vec<str> = []
+        for text in [
+            "Workspace {}", "Workspace { toolchain: \"0.0.22\" }", "Workspace { member: [\"app\"] }", "Workspace { members: [], x: 1 }",
+            "Workspace { members: \"ok\" }", "Workspace { members: [1] }", "Workspace { members: [], toolchain: \"new\" }",
+            "Workspace { members: [], toolchain: 1 }", "Workspace { members: [], grants: 7 }", "Workspace { members: [\"ok\"], default: [\"app\"] }",
+            "Workspace\n{ members: [] }",
+        ] {
+            put("/w/workspace.blood", text)?
+            if (try find_root("/w/app")).is_ok() { accepted.push(text.clone()) }
+        }
+        assert accepted == []
+        put("/w/workspace.blood", "Workspace { members: [\"ok\"], default: [\"ok\"], grants: [], toolchain: \"0.0.22\" }")?
+        assert found("/w/app") == "/w/app/package.blood"
+    }
+}
+
+test "source code beside a package that no workspace includes is refused" {
+    provide { std.sys.MemFs } {
+        put("/w/workspace.blood", "Workspace { members: [] }")?
+        put("/w/app/package.blood", "Package { name: \"p\" }")?
+        put("/w/app/workspace.blood", "namespace app")?
+        assert found("/w/app").starts_with("/w/app/workspace.blood: this is not a Workspace")
+    }
+}
+
 test "members are read as Blood reads them" {
     provide { std.sys.MemFs } {
         let wrong: Vec<str> = []
-        for (member, folder) in [("app", "app"), ("./app/", "app"), ("pkg/*", "pkg/a"), ("pkg/**", "pkg/a/b"), ("**", "a"), ("**", "a/b"), (".hid", ".hid")] {
+        for (member, folder) in [("app", "app"), ("./app/", "app"), ("pkg/*", "pkg/a"), ("pkg/**", "pkg/a/b"), ("**", "a"), ("**", "a/b"), (".hid", ".hid"), ("1:a", "1:a"), ("**", "1:a")] {
             if !is_member("/w", [member.clone()], folder) { wrong.push("$member leaves out $folder") }
         }
         for (member, folder) in [
             ("pkg/*", "pkg"), ("pkg/*", "pkg/a/b"), ("pkg/**", "pkg"), ("pkg/a-*", "pkg/a-b"), ("*", "app"), ("*/core", "a/core"),
             ("pkg/*", "pkg/.hid"), ("pkg/**", "pkg/x/.hid"), ("**", ".hid/a"), ("pkg//a", "pkg/a"), ("/app", "app"), ("x/../app", "app"),
             ("**", ".blood/a"), (".blood/*", ".blood/a"), ("App", "app"),
+            ("**", "c:a"), ("**", "a\\b"), ("a\\b", "a\\b"), ("**", ".Blood ./a"), (".BLOOD", ".BLOOD"), ("a\0", "a\0"),
         ] { if is_member("/w", [member.clone()], folder) { wrong.push("$member includes $folder") } }
         assert wrong == []
         assert !is_member("/w", [], "app")
@@ -76,6 +106,8 @@ test "a file system that ignores case makes one folder of two names" {
         std.sys.Fs.make_dir_all("$made/app/a")?
         defer { let _ = try std.sys.Fs.remove_tree(made) }
         let top = std.sys.Fs.resolve(made)?
+        std.sys.Fs.symlink("$top/app", "$top/link")?
+        assert !is_member(top, ["link"], "app") && !is_member(top, ["link/*"], "app/a")
         let same = (try std.sys.Fs.stat("$top/App")).is_ok()
         assert is_member(top, ["App"], "app") == same
         assert is_member(top, ["App/*"], "app/a") == same

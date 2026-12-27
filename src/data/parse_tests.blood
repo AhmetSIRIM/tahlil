@@ -73,6 +73,16 @@ test "damaged files are refused with the line" {
     assert problem("r#") == "1: expected a text"
 }
 
+test "a manifest is told from source code by its first value" {
+    for text in ["Workspace {", ".Workspace{}", "// c\nWorkspace\n{"] { assert opens_record(text, "Workspace") }
+    for text in ["Workspace", "Workspace2 {}", "Workspace_ {}", "Workspace {}\0", "namespace a", "", "."] { assert !opens_record(text, "Workspace") }
+}
+
+test "names and long codes are read as Blood does" {
+    assert parse("P { r#type: \"a\" }")? is .Record(record) && record.text("type")? == .Some("a")
+    assert text_of("\"\\u{1111111}\"") == "refused: unknown escape in a text"
+}
+
 test "deep nesting and endless records are refused" {
     let deep: str = ""
     for _ in 0..100_000 { deep.push("[") }
