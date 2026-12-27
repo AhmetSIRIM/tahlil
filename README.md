@@ -3,6 +3,7 @@
 [![Check](https://github.com/AhmetSIRIM/tahlil/actions/workflows/check.yml/badge.svg)](https://github.com/AhmetSIRIM/tahlil/actions/workflows/check.yml)
 [![License](https://img.shields.io/github/license/AhmetSIRIM/tahlil)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/AhmetSIRIM/tahlil/badge)](https://scorecard.dev/viewer/?uri=github.com/AhmetSIRIM/tahlil)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18886/badge)](https://www.bestpractices.dev/projects/18886)
 
 A blood test for your [Blood](https://github.com/anomalyco/blood) project: known vulnerabilities, and what
 your packages are allowed to do.
