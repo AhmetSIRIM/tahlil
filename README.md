@@ -84,12 +84,13 @@ package's own manifest names another version than the tag, tahlil compares that 
 `0.1.0`, because Blood also writes this version for packages that name none.
 
 Some packages have no tag in the lock, because they only came along with another package of the same repository. If both
-have the same commit, tahlil uses the tag of the other package. Here, too, it compares another version in the
-manifest, but not `0.1.0`.
+have the same commit, tahlil uses the tag of the other package. If there are different tags, it cannot tell which one
+counts. Here, too, it compares another version in the manifest, but not `0.1.0`.
 
 A package that is pinned to a commit has no version. It only counts as fixed if the tag of the fixed version is part of
-the history of that commit, and if neither its manifest nor the end of a tag such as `http-v1.2.0` names an affected
-version. Otherwise tahlil says that it cannot tell.
+the history of that commit, and if neither its manifest nor a tag such as `http-v1.2.0` names an affected version.
+Otherwise tahlil says that it cannot tell. It says the same if it cannot read the numbers in such a tag as one version,
+as in `http-1.2`.
 
 Blood's own packages, such as `http`, share a repository with Blood. Advisories about the "Blood toolchain" are about
 the version that you build with, so they are not repeated for these packages.

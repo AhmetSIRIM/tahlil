@@ -29,8 +29,8 @@ pub struct Component {
     pub commit: str = ""
     /// The version in the package's own manifest, or empty if that says nothing.
     pub own_version: str = ""
-    /// The version at the end of a tag such as `http-v1.2.0`, which can belong to one package only.
-    pub part_version: str = ""
+    /// What a tag such as `http-v1.2.0` says about the version, see `version_in`.
+    pub tag_version: str = ""
     /// Whether the package shares its repository with others.
     pub is_part: bool = false
 }
@@ -173,7 +173,7 @@ priv fn judge(component: Component, part: tahlil.advisory.Affected, mut commits:
     let .Some(version) = component.version else {
         if !commits.has_fix(component.commit, part) { return (true, .Some(.Commit)) }
         // The tag of the fix can belong to another package of the repository.
-        return if may_be_in(part.range, component.own_version) || may_be_in(part.range, component.part_version) { (true, .Some(.OwnVersion)) } else { (false, .None) }
+        return if may_be_in(part.range, component.own_version) || may_be_in(part.range, component.tag_version) { (true, .Some(.OwnVersion)) } else { (false, .None) }
     }
     match tahlil.advisory.match_range(part.range, version) {
         .Inside => (true, .None)
@@ -193,14 +193,26 @@ priv fn may_be_in(range: str, version: str) -> bool {
     !(tahlil.advisory.match_range(range, parsed) is .Outside)
 }
 
-/// The version at the end of a tag that is none itself, or an empty text.
-priv fn version_at_end(tag: str) -> str {
-    if tahlil.advisory.parse_version(tag) is .Some { return "" }
-    for i in 0..tag.len() {
-        if !std.text.is_ascii_alnum(tag.byte(i)) && tag.byte(i) < 0x80 && tahlil.advisory.parse_version(tag[i + 1..].clone()) is .Some { return tag[i + 1..].clone() }
+/// What a tag that is no version itself says about the version: `1.2.0` for `http-v1.2.0`, and nothing for a tag
+/// without digits. All other tags, such as `http-1.2` or `a-1.2.0-b-2.0.0`, are returned as they are, because a
+/// guess could hide an advisory.
+priv fn version_in(tag: str) -> str {
+    let dot: u8 = '.'
+    let start = tag.len()
+    while start > 0 && (is_digit(tag, start - 1) || tag.byte(start - 1) == dot) { start -= 1 }
+    let has_digit = false
+    for i in 0..start {
+        if !is_digit(tag, i) { continue }
+        has_digit = true
+        // Two versions in one tag.
+        if i + 2 < start && tag.byte(i + 1) == dot && is_digit(tag, i + 2) { return tag.clone() }
     }
-    ""
+    if tahlil.advisory.parse_version(tag[start..].clone()) is .Some { return tag[start..].clone() }
+    for i in start..tag.len() { if is_digit(tag, i) { has_digit = true } }
+    if has_digit { tag.clone() } else { "" }
 }
+
+priv fn is_digit(text: str, at: u64) -> bool { std.text.is_ascii_digit(text.byte(at)) }
 
 /// What GitHub said about commits of one repository, so that no question is asked twice.
 priv struct Commits {
@@ -248,9 +260,11 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
     for p in packages {
         if p.repository == "" { elsewhere.push(p.name.clone()); continue }
         let tag = p.tag.clone()
-        if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone() }
+        let is_lent = false
+        if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone(); is_lent = true }
         let version = tahlil.advisory.parse_version(tag)
-        let part_version = version_at_end(tag)
+        // An empty tag from another package stands for several different ones.
+        let tag_version = if is_lent && tag == "" { "several" } else { version_in(tag) }
         let place = if version is .Some { "${p.name}@${if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }}" }
             else if p.commit != "" { "${p.name} at commit ${p.commit[..7]}" }
             else { "${p.name} without a version" }
@@ -263,7 +277,7 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
             name: p.name.clone(),
             commit: p.commit.clone(),
             own_version: if has_own { p.version.clone() } else { "" },
-            part_version,
+            tag_version,
             is_part: p.path != "" || shared.contains_str(p.repository),
         })
     }
