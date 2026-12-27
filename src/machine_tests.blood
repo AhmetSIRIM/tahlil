@@ -91,16 +91,18 @@ test "a vulnerability that is not accepted decides, then a missing answer" {
     let accepted = "Exceptions { exceptions: [Exception { id: \"GHSA-1111-1111-1111\", reason: \"r\", until: \"2027-02-01\" }] }"
     let cases: Vec<(str, str, u8, u8)> = [(sure.clone(), "", 3, 3), (sure, accepted, 0, 1), (open, "", 0, 1), ("[]", "", 0, 1)]
     for (package, exceptions, complete, incomplete) in cases {
+        let found = if exceptions != "" { "Found 1 known vulnerability, which is accepted. This result is not complete.\n" } else if complete == 3 { "Found 1 known vulnerability. This result is not complete.\n" } else if package != "[]" { "tahlil cannot tell about 1 advisory: 1 without clear versions. This result is not complete.\n" } else { "" }
         let files: Vec<(str, str)> = [("package.lock", lock()), (if exceptions == "" { "other" } else { "tahlil.exceptions" }, exceptions.clone())]
         provide { Prints("blood 0.0.25\n") } {
             let (report, status) = unpinned(["/p"], "[]", package, files)
             assert status == complete && !report.contains("not complete")
             let (partly, stops) = unpinned(["/p"], "", package, files)
-            assert stops == incomplete && partly.contains("This result is not complete:\n")
+            assert stops == incomplete && partly.contains("This result is not complete:\n") && partly.ends_with("\n$found") && !partly.contains("No known")
         }
         provide { NoBlood } {
             let (report, status) = unpinned(["/p"], "[]", package, files)
             assert status == incomplete && report.contains("This result is not complete:\n")
+            assert report.ends_with("\nChecked only 1 package.\n$found")
         }
     }
 }
