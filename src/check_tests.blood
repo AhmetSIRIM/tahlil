@@ -34,7 +34,7 @@ priv const HASH: str = "blake3:0000000000000000000000000000000000000000000000000
 priv const COMMIT: str = "80dccb9209ebe7b503c067dc830fcbd4aa2e74eb"
 
 priv fn looked_at(lock: str, advisories: Vec<(str, str)>, tags: Vec<(str, str)> = [], deps: str = "", kind: str = "test_deps") -> (str, u8, u64) {
-    provide { std.sys.MemFs, Day, Repositories(advisories, tags) } {
+    provide { std.sys.MemFs, Day, NoBlood, Repositories(advisories, tags) } {
         let (report, status): (str, u8) = try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.write_text("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\", $kind: [$deps] }")?
@@ -245,7 +245,7 @@ test "a question about a tag without an answer does not hide other findings" {
     let lock = "Lock { deps: [${dep("a", "https://github.com/anomalyco/blood", "ref: \"refs/tags/v2.0.0\"")}] }"
     let both = "[${advisory("1111", "a", "< 1.3.0", "1.3.0")}, ${advisory("2222", "Blood toolchain", "<= 0.0.25", "0.0.26")}]"
     let (report, status, _) = looked_at(lock, [("anomalyco/blood", both)], [("v2.0.0", "new word")])
-    assert status == 1 && report.contains("Found in:  Blood 0.0.25\n") && report.contains("This result is not complete:")
+    assert status == 3 && report.contains("Found in:  Blood 0.0.25\n") && report.contains("This result is not complete:")
 }
 
 test "a name that Blood refuses is an error and is not printed" {
@@ -258,7 +258,7 @@ test "a name that Blood refuses is an error and is not printed" {
 test "a repository without an answer does not hide what others say" {
     let lock = "Lock { deps: [${dep("a", "https://github.com/o/none", "")}${dep("b", "https://github.com/o/r", "ref: \"refs/tags/v1.0.0\"")}] }"
     let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "b", "< 1.3.0", "1.3.0")}]")])
-    assert status == 1 && report.contains("Found in:  b@1.0.0")
+    assert status == 3 && report.contains("Found in:  b@1.0.0")
     assert report.contains("This result is not complete:\n  there is no repository o/none on GitHub, or it is private\n")
 }
 
@@ -277,7 +277,7 @@ test "private repositories do not keep others from being asked" {
     let deps = dep("b", "https://github.com/o/r", TAG)
     for i in 0..5 { deps = "${dep("a$i", "https://github.com/o/none$i", "")}$deps" }
     let (report, status, requests) = looked_at("Lock { deps: [$deps] }", [NONE, ("o/r", "[${advisory("1111", "b", "< 1.3.0", "1.3.0")}]")])
-    assert status == 1 && requests == 7 && report.contains("Found in:  b@1.0.0\n") && report.contains("there is no repository o/none4 on GitHub")
+    assert status == 3 && requests == 7 && report.contains("Found in:  b@1.0.0\n") && report.contains("there is no repository o/none4 on GitHub")
 }
 
 test "a tag that is no longer the locked commit proves nothing" {
@@ -340,7 +340,7 @@ test "a package at the top of a shared repository is only hit by its own name" {
 
 test "a failure in a report cannot steer the terminal" {
     let outcome = Outcome { failures: ["a\u{1b}[2J"] }
-    assert !write_report(Scope { blood_version: "0.0.25", packages: .Some(1) }, outcome).contains("\u{1b}")
+    assert !write_report(Scope { blood: Blood { version: "0.0.25" }, packages: .Some(1) }, outcome).contains("\u{1b}")
 }
 
 test "a doubt about the own version of a package is said" {
@@ -497,7 +497,7 @@ test "a lock that does not fit the manifest is an error" {
 }
 
 test "a folder outside the project is not one of its packages" {
-    provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+    provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
         put_all([("/x/package.blood", "Package { name: \"x\" }"), ("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\", deps: [Dep { name: \"x\", source: .Path { path: \"../x\" } }] }")])?
         assert (try run(["/p"])) is .Err(Failure { status: 1, .. })
     }
@@ -506,7 +506,7 @@ test "a folder outside the project is not one of its packages" {
 test "the members of a workspace need a lock as well" {
     let needs = "Package { name: \"a\", deps: [Dep { name: \"x\", source: .Blood }] }"
     for (members, folder) in [("pkg/*", "pkg/a"), ("**", "a/b/c"), ("**", "a"), (".", ""), ("one/two", "one/two")] {
-        provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+        provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
             put_all([("/w/workspace.blood", "Workspace { members: [\"$members\"], toolchain: \"0.0.25\" }"), ("/w/.other/package.blood", needs.clone()), ("/w/$folder/package.blood", "Package { name: \"a\" }")])?
             assert run(["/w"])?.1 == 0
             put_all([("/w/$folder/package.blood", needs.clone())])?
@@ -518,7 +518,7 @@ test "the members of a workspace need a lock as well" {
 
 test "a member that is not there is an error" {
     for (member, expected) in [("a", 0u8), ("gone/*", 0u8), ("gone", 1u8), ("empty", 1u8), ("../a", 1u8), ("/w/a", 1u8)] {
-        provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+        provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
             put_all([("/w/workspace.blood", "Workspace { members: [\"$member\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/a/package.blood", "Package { name: \"a\" }"), ("/w/empty/x", "")])?
             let status = try { run(["/w"])?.1 } catch { Failure { status, .. } => status }
             assert status == expected
@@ -527,7 +527,7 @@ test "a member that is not there is an error" {
 }
 
 test "the package beside a workspace is read as well" {
-    provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+    provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
         put_all([("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/w/package.blood", "Package { name: \"w\", deps: [Dep { name: \"x\", source: .Blood }] }")])?
         let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
         assert message.starts_with("/w/package.lock is missing")
@@ -535,7 +535,7 @@ test "the package beside a workspace is read as well" {
 }
 
 test "a member behind a link is refused as in Blood" {
-    provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+    provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
         put_all([("/w/workspace.blood", "Workspace { members: [\"pkg/*\"], toolchain: \"0.0.25\" }"), ("/w/pkg/a/package.blood", "Package { name: \"a\" }"), ("/x/file", "")])?
         std.sys.Fs.symlink("/x", "/w/docs")?
         std.sys.Fs.symlink("/x/file", "/w/pkg/file")?
@@ -547,7 +547,7 @@ test "a member behind a link is refused as in Blood" {
 }
 
 test "a workspace cannot ask for an endless search" {
-    provide { std.sys.MemFs, Day, Repositories([NONE], []) } {
+    provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
         let many = "\"a/*\", ".repeat(9_999)
         put_all([("/w/workspace.blood", "Workspace { members: [$many\"**\"], toolchain: \"0.0.25\" }"), ("/w/b/c", "")])?
         for i in 0..120 { std.sys.Fs.make_dir_all("/w/d$i")? }

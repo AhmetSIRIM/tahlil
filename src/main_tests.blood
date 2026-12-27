@@ -13,7 +13,7 @@ layer OneAnswer(status: u64, body: str): tahlil.advisory.GitHub {
 }
 
 priv fn ran(args: Vec<str>, status: u64, body: str) -> (str, u8) {
-    provide { std.sys.MemFs, Day, OneAnswer(status, body) } {
+    provide { std.sys.MemFs, Day, NoBlood, OneAnswer(status, body) } {
         try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.Fs.make_dir_all("/free")?
@@ -79,9 +79,14 @@ test "advisories that do not count are mentioned" {
 
 test "without an answer there is no result" {
     assert ran(["/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
-    assert ran(["/free"], 200, "[]").0.starts_with("/free/package.blood does not say which Blood version it uses.")
+    assert ran(["/free"], 200, "[]").0.starts_with("The Blood version was not checked, because /free/package.blood does not pin one and Blood is not installed here.")
     assert ran(["/free"], 200, "[]").1 == 1
     assert ran(["/free", "--blood-version", "0.0.25"], 200, "[]").1 == 0
+}
+
+test "a version that is too large to compare is an error" {
+    let huge = "0.0.99999999999999999999999999"
+    assert ran(["/p", "--blood-version", huge.clone()], 200, "[]") == ("cannot read the version $huge", 1)
 }
 
 test "a wrong command line ends with status 2" {

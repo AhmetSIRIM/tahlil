@@ -32,7 +32,7 @@ priv const PROJECT: str = "Package { name: \"p\", toolchain: \"0.0.22\" }"
 
 /// The answer for a project with this text in `tahlil.exceptions`.
 priv fn with_file(text: str) -> (str, u8) {
-    provide { std.sys.MemFs, Day, Advisories } {
+    provide { std.sys.MemFs, Day, NoBlood, Advisories } {
         try {
             put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", text.clone())])?
             run(["/p"])?
@@ -104,7 +104,7 @@ test "the file has to be beside the manifest that decides" {
     let member = "Package { name: \"a\" }"
     let cases: Vec<(str, str, u8)> = [("/w", "/w/a/src", 3), ("/w/a", "/w", 1), ("/w/a", "/w/a", 1), ("/w/a/src", "/w/a/src", 1), ("/w/other", "/w", 3), ("/", "/w", 3)]
     for (at, folder, expected) in cases {
-        provide { std.sys.MemFs, Day, Advisories } {
+        provide { std.sys.MemFs, Day, NoBlood, Advisories } {
             put([("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.22\" }"), ("/w/a/package.blood", member.clone()), ("/w/a/src/a.blood", ""), ("$at/tahlil.exceptions", file.clone())])?
             let status = try { run([folder.clone()])?.1 } catch { Failure { status, .. } => status }
             assert status == expected
@@ -114,7 +114,7 @@ test "the file has to be beside the manifest that decides" {
 
 test "a link or a folder in place of the file is an error" {
     for is_link in [true, false] {
-        provide { std.sys.MemFs, Day, Advisories } {
+        provide { std.sys.MemFs, Day, NoBlood, Advisories } {
             put([("/p/package.blood", PROJECT)])?
             if is_link { std.sys.Fs.symlink("/nowhere", "/p/tahlil.exceptions")? } else { std.sys.Fs.make_dir_all("/p/tahlil.exceptions")? }
             let answer = try run(["/p"])
@@ -129,7 +129,7 @@ test "an incomplete answer names ended exceptions, but not the ones that fit not
     let expired = Exception { id: "GHSA-2222-2222-2222", reason: "old\u{1b}", until: std.time.parse_date("2027-01-30")? }
     let valid = Exception { id: id.clone(), reason: "new\u{1b}", until: std.time.parse_date("2027-02-01")? }
     let exceptions = Exceptions { valid: [valid], expired: [expired] }
-    let scope = Scope { blood_version: "0.0.22", packages: .None }
+    let scope = Scope { blood: Blood { version: "0.0.22" }, packages: .None }
     let open = write_report(scope, Outcome { failures: ["no answer"] }, exceptions)
     assert open == "The exception for GHSA-2222-2222-2222 ended on 2027-01-30: old?\n\nThis result is not complete:\n  no answer\n"
     assert write_report(scope, Outcome {}, exceptions).contains("The exception for $id fits nothing that tahlil found: new?\n\nNo known")
@@ -141,7 +141,7 @@ priv layer Silence: tahlil.advisory.GitHub {
 }
 
 test "an ended exception is reported even if GitHub does not answer" {
-    provide { std.sys.MemFs, Day, Silence } {
+    provide { std.sys.MemFs, Day, NoBlood, Silence } {
         put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111", "2027-01-30")}] }")])?
         let (report, status) = run(["/p"])?
         assert status == 1 && report.starts_with("The exception for GHSA-1111-1111-1111 ended on 2027-01-30: Because 1111\n")
@@ -149,7 +149,7 @@ test "an ended exception is reported even if GitHub does not answer" {
 }
 
 test "the file may not be in a folder on the way to the manifest" {
-    provide { std.sys.MemFs, Day, Advisories } {
+    provide { std.sys.MemFs, Day, NoBlood, Advisories } {
         put([("/p/package.blood", PROJECT), ("/p/a/b/c", ""), ("/p/a/tahlil.exceptions", "Exceptions { exceptions: [] }")])?
         assert (try run(["/p/a/b"])) is .Err(Failure { status: 1, .. }) && run(["/p"])?.1 == 3
         assert run(["permissions", "/p/a/b"])?.1 == 0
@@ -173,7 +173,7 @@ priv layer Several: tahlil.advisory.GitHub {
 
 test "the summary counts the accepted findings, and each one names all its places" {
     let locked = "hash: \"blake3:0000000000000000000000000000000000000000000000000000000000000000\", commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\", url: \"https://github.com/o/r\", ref: \"refs/tags/v1.0.0\""
-    provide { std.sys.MemFs, Day, Several } {
+    provide { std.sys.MemFs, Day, NoBlood, Several } {
         put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}] }")])?
         assert run(["/p"])?.0.contains("\nFound 3 known vulnerabilities, 1 of them accepted.\n")
         put([("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}${exception("4444")}] }")])?
@@ -194,7 +194,7 @@ priv layer OneAdvisory: tahlil.advisory.GitHub {
 }
 
 test "a single accepted finding is called accepted" {
-    provide { std.sys.MemFs, Day, OneAdvisory } {
+    provide { std.sys.MemFs, Day, NoBlood, OneAdvisory } {
         put([("/p/package.blood", PROJECT), ("/p/tahlil.exceptions", "Exceptions { exceptions: [${exception("1111")}] }")])?
         let (report, status) = run(["/p"])?
         assert status == 0 && report.contains("\nFound 1 known vulnerability, which is accepted.\n")

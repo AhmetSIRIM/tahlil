@@ -46,8 +46,9 @@ tahlil path/to/project
 ```
 
 Without a folder, tahlil looks at the project in the current one. It reads the version from `toolchain` in
-`workspace.blood` or `package.blood`, and finds these files as Blood does. If the project does not pin a version, name
-the one that you build with:
+`workspace.blood` or `package.blood`, and finds these files as Blood does. If the project does not pin a version, tahlil
+checks the Blood that is installed on your computer, and says so in the report. You can also name the one that you build
+with:
 
 ```sh
 tahlil --blood-version 0.0.22
@@ -56,9 +57,11 @@ tahlil --blood-version 0.0.22
 | Status | Meaning |
 |--:|---|
 | 0 | No known vulnerability was found, or [all are accepted](#accepting-a-vulnerability). The report still says if tahlil could not tell about an advisory. |
-| 1 | tahlil could not do its work, for example because GitHub did not answer. |
+| 1 | The result is not complete, for example because the Blood version is not known, or there is none, for example because GitHub did not answer at all. |
 | 2 | The command line is wrong. |
-| 3 | There is a known vulnerability that is not accepted. |
+| 3 | There is a known vulnerability that is not accepted, even if the result is not complete. |
+
+A result that is not complete says so and why, with any status.
 
 Every status except 0 stops a CI job. GitHub allows few requests without an account, and CI machines share them, so
 give tahlil the token of the job there:
@@ -162,13 +165,17 @@ look at:
 - packages that are not on GitHub. The report names them
 - the original of a package that was copied to another repository. Only the advisories of the copy are seen
 - the Blood version that is really installed, if it is another one than the project pins
+- whether the installed Blood is what it says. A build between two versions can give the number of either
 
-If tahlil cannot get the advisories or cannot read them, you get an error and never a clean result. If an advisory does
+If tahlil cannot get all advisories or cannot read them, you get an error or a result that is called not complete, and never
+a clean one. If an advisory does
 not say in a readable way which versions it is about, tahlil shows it and says so. Advisories that were withdrawn do
 not count, but the report mentions them. If GitHub calls an advisory published and withdrawn at the same time, tahlil
 says that it cannot tell.
 
-tahlil only reads manifests, lock files and `tahlil.exceptions`. It never builds or runs the project.
+tahlil only reads manifests, lock files and `tahlil.exceptions`. It never builds or runs the project. It starts two
+programs of your computer: `curl` to ask GitHub, and `blood --version` if neither the project nor you name a version. If
+the way from `PATH` to one of them leads through the project, tahlil does not start it.
 
 ## Why curl
 

@@ -1,0 +1,172 @@
+namespace tahlil
+
+/// A computer with curl and without Blood.
+layer NoBlood: Machine {
+    fn find(name: str, project: str) -> Option<str> fails { Failure } { if name == "curl" { .Some("/usr/bin/curl") } else { .None } }
+    fn version_line(program: str) -> str fails { Failure } { fail Failure { message: "$program was started" } }
+}
+
+/// A computer where Blood prints a line, or fails if there is none.
+priv layer Prints(line: str): Machine {
+    fn find(name: str, project: str) -> Option<str> fails { Failure } { .Some("/bin/$name") }
+    fn version_line(program: str) -> str fails { Failure } {
+        if line == "" { fail Failure { message: "`$program --version` ends with an error" } }
+        line.clone()
+    }
+}
+
+/// A computer where the project brings a program along.
+priv layer Brings(own: str): Machine {
+    fn find(name: str, project: str) -> Option<str> fails { Failure } {
+        if name == own { fail Failure { message: "$name belongs to $project" } }
+        .Some("/bin/$name")
+    }
+    fn version_line(program: str) -> str fails { Failure } { "blood 0.0.25\n" }
+}
+
+priv layer Answers(blood: str, package: str): tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        let body = if url.contains("/anomalyco/blood/") { blood.clone() } else { package.clone() }
+        tahlil.advisory.Response { status: if body == "" { 500 } else { 200 }, headers: [], body }
+    }
+}
+
+priv const OLD: str = "[{\"ghsa_id\":\"GHSA-1111-1111-1111\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":[{\"package\":{\"name\":\"NAME\"},\"vulnerable_version_range\":\"<= 1.0.0\",\"patched_versions\":\"1.0.1\"}]}]"
+
+priv fn lock() -> str { "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}] }" }
+
+priv fn unpinned(args: Vec<str>, blood: str, package: str, files: Vec<(str, str)>) -> (str, u8) needs { Machine } {
+    provide { std.sys.MemFs, Day, Answers(blood, package) } {
+        try {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.write_text("/p/package.blood", "Package { name: \"p\", deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", tag: \"v1.0.0\" } }] }")?
+            for (name, text) in files { std.sys.write_text("/p/$name", text)? }
+            run(args)?
+        } catch {
+            Failure { message, status } => (message, status)
+            std.sys.IoError { path, .. } => ("io: $path", 99)
+        }
+    }
+}
+
+test "without a pin, the installed Blood is checked, and the report says so" {
+    provide { Prints("blood 0.0.22 (store vintage #e480e909)\n") } {
+        let (report, status) = unpinned(["/p"], OLD.replace("NAME", "Blood toolchain"), "[]", [("package.lock", lock())])
+        assert status == 3 && report.contains("Found in:  Blood 0.0.22\n")
+        assert report.contains("Checked Blood 0.0.22 and 1 package.\nThe project does not pin a Blood version. 0.0.22 is what /bin/blood says here, and it can be another one on another computer.\n")
+        assert !unpinned(["/p", "--blood-version", "0.0.25"], "[]", "[]", [("package.lock", lock())]).0.contains("does not pin")
+        assert !unpinned(["/p"], "[]", "[]", [("package.lock", lock()), ("package.blood", "Package { toolchain: \"0.0.25\", deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", tag: \"v1.0.0\" } }] }")]).0.contains("does not pin")
+    }
+}
+
+test "a broken pin is an error, whatever is installed" {
+    provide { Prints("blood 0.0.25\n") } {
+        for pin in ["\"new\"", "\"\"", "5"] {
+            for args in ["/p", "/p --blood-version 0.0.25"] {
+                let (message, status) = unpinned(args.split(" "), "[]", "[]", [("package.blood", "Package { toolchain: $pin }")])
+                assert status == 1 && message.starts_with("/p/package.blood: ")
+            }
+        }
+    }
+}
+
+test "without any Blood version the packages are checked, but nothing looks clean" {
+    provide { NoBlood } {
+        let (report, status) = unpinned(["/p"], "[]", "[]", [("package.lock", lock())])
+        assert status == 1 && report.starts_with("This result is not complete:\n  The Blood version was not checked, because /p/package.blood does not pin one and Blood is not installed here.")
+        assert report.ends_with("Checked only 1 package.\n") && !report.contains("No known")
+        assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package {}")]).0.starts_with("The Blood version was not checked, ")
+        assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package {}")]).1 == 1
+    }
+    provide { Prints("") } {
+        let (report, status) = unpinned(["/p"], "[]", "[]", [("package.lock", lock())])
+        assert status == 1 && report.contains(" does not pin one and `/bin/blood --version` ends with an error. ")
+    }
+}
+
+/// The status for a package with an advisory, with and without a known Blood version and an answer about Blood.
+test "a vulnerability that is not accepted decides, then a missing answer" {
+    let sure = OLD.replace("NAME", "a")
+    let open = sure.replace("<= 1.0.0", "old ones")
+    let accepted = "Exceptions { exceptions: [Exception { id: \"GHSA-1111-1111-1111\", reason: \"r\", until: \"2027-02-01\" }] }"
+    let cases: Vec<(str, str, u8, u8)> = [(sure.clone(), "", 3, 3), (sure, accepted, 0, 1), (open, "", 0, 1), ("[]", "", 0, 1)]
+    for (package, exceptions, complete, incomplete) in cases {
+        let files: Vec<(str, str)> = [("package.lock", lock()), (if exceptions == "" { "other" } else { "tahlil.exceptions" }, exceptions.clone())]
+        provide { Prints("blood 0.0.25\n") } {
+            let (report, status) = unpinned(["/p"], "[]", package, files)
+            assert status == complete && !report.contains("not complete")
+            let (partly, stops) = unpinned(["/p"], "", package, files)
+            assert stops == incomplete && partly.contains("This result is not complete:\n")
+        }
+        provide { NoBlood } {
+            let (report, status) = unpinned(["/p"], "[]", package, files)
+            assert status == incomplete && report.contains("This result is not complete:\n")
+        }
+    }
+}
+
+test "with a part of the answers there is a report, and without any there is an error" {
+    provide { Prints("blood 0.0.25\n") } {
+        let (report, status) = unpinned(["/p"], "[]", "", [("package.lock", lock())])
+        assert status == 1 && report == "This result is not complete:\n  GitHub answers with status 500 for o/r\nThe project does not pin a Blood version. 0.0.25 is what /bin/blood says here, and it can be another one on another computer.\n"
+        assert unpinned(["/p"], "", "", [("package.lock", lock())]).0.starts_with("GitHub answers with status 500 for anomalyco/blood\n")
+    }
+}
+
+test "the source of the version is named in every report" {
+    let origin = "The project does not pin a Blood version. 0.0.25 is what /bin/blood says here"
+    let far = lock().replace("github.com", "gitlab.com")
+    let other: (str, str) = ("package.blood", "Package { deps: [Dep { name: \"a\", source: .Git { url: \"https://gitlab.com/o/r\", tag: \"v1.0.0\" } }] }")
+    provide { Prints("blood 0.0.25\n") } {
+        assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package {}")]).0.contains(origin)
+        let (report, status) = unpinned(["/p"], "[]", "[]", [("package.lock", far.clone()), other.clone()])
+        assert status == 0 && report.contains(origin) && report.contains("0 of 1 package. Not on GitHub, so not checked: a.")
+    }
+    provide { NoBlood } {
+        let (message, status) = unpinned(["/p"], "[]", "[]", [("package.lock", far), other])
+        assert status == 1 && message.starts_with("The Blood version was not checked, ")
+    }
+}
+
+test "without any answer, all reasons are named" {
+    provide { NoBlood } {
+        let (message, status) = unpinned(["/p"], "[]", "", [("package.lock", lock())])
+        assert status == 1 && message.starts_with("GitHub answers with status 500 for o/r\nThe Blood version was not checked, ")
+    }
+}
+
+test "a path cannot steer the terminal" {
+    let blood = Blood { version: "0.0.25", program: "/a\u{1b}[2J" }
+    assert write_report(Scope { blood, packages: .None }, Outcome {}).contains("/a?[2J says here")
+    let missing = Scope { blood: Blood { missing: "/a\u{1b}[2J" }, packages: .Some(1) }
+    assert write_report(missing, Outcome {}).contains("  /a?[2J\n")
+}
+
+test "a program of the project is not used" {
+    provide { Brings("blood") } {
+        let (report, status) = unpinned(["/p"], "[]", "[]", [("package.lock", lock())])
+        assert status == 1 && report.contains("does not pin one and blood belongs to /p. ")
+    }
+    provide { Brings("curl"), std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/package.blood", "Package {}")?
+        assert (try find_curl(["/p/src"])) is .Err(Failure { message: "curl belongs to /p", .. })
+        for line in ["permissions /p", "--help", "--version"] { assert find_curl(line.split(" "))? == "" }
+    }
+    provide { NoBlood, std.sys.MemFs } {
+        std.sys.write_text("/package.blood", "Package {}")?
+        assert find_curl(["/"])? == "/usr/bin/curl"
+    }
+}
+
+test "only the line of a published Blood is read" {
+    for line in ["blood 0.0.25", "blood 0.0.25\n", "blood 0.0.25 (store vintage #e480e909)\n", "blood 0.0.25 (#5e13f0cd, store vintage #e480e909)\n"] {
+        assert version_from(line) == .Some("0.0.25")
+    }
+    for line in [
+        "", "\n", "blood", "blood \n", "0.0.25", "Blood 0.0.25", "blood v0.0.25", "blood 0.0.25-dev", "blood 0.0.25 ", "blood 0.0.25\n\n", "blood 0.0.25\r\n",
+        "blood 0.0.25 (dev)", "blood 0.0.25 (dev, store vintage #e480e909)", "blood 0.0.25 (#5e13, dev vintage #e4)", "blood 0.0.25 (store vintage #)",
+        "blood 0.0.25 (store vintage #e480e909) dev", "blood 0.0.25 (store vintage #E480)", "blood 0.0.25\nblood 0.0.26\n", "blood 00.0.25", "blood 0.0.25 (shop vintage #e480e909)", "blood 0.0.25 (store age #e480e909)", "blood 0.0.25 (store vintage #e48z)",
+        "blood 0.0.25 (#5e13f0cd, shop vintage #e480e909)", "blood 0.0.25 (#5e13f0cd, store age #e480e909)", "blood 0.0.25 (#5e13f0cd, store vintage e480e909)", "blood 0.0.99999999999999999999999999", "note\nblood 0.0.25",
+    ] { assert version_from(line) is .None }
+}
