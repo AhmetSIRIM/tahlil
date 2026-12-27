@@ -110,6 +110,17 @@ test "a large workspace can name all its members as default" {
     }
 }
 
+test "a workspace cannot have endless members" {
+    provide { std.sys.MemFs } {
+        put("/w/app/package.blood", "Package { name: \"p\" }")?
+        let cases: Vec<(u64, str)> = [(10_000, "/w/app/package.blood"), (10_001, "/w/workspace.blood: too many `members`")]
+        for (count, answer) in cases {
+            put("/w/workspace.blood", "Workspace { members: [${"\"x\", ".repeat(count)}] }")?
+            assert found("/w/app") == answer
+        }
+    }
+}
+
 test "a workspace cannot ask for endless work" {
     provide { std.sys.MemFs } {
         put("/w/app/package.blood", "Package { name: \"p\" }")?

@@ -1,5 +1,8 @@
 namespace tahlil.project
 
+/// Blood has no such limit, but no real workspace comes close to it.
+priv const MAX_MEMBERS: u64 = 10_000
+
 /// More bytes to compare than this only happen in files that want to waste time.
 priv const MAX_COMPARED: u64 = 50_000_000
 
@@ -15,6 +18,7 @@ pub fn refusal(workspace: tahlil.data.Record) -> str {
         workspace.expect("Workspace", ["members", "default", "grants", "toolchain"])?
         if workspace.field("members") is .None { return "a Workspace needs `members`" }
         let members = workspace.texts("members")?
+        if members.len() > MAX_MEMBERS { return "too many `members`" }
         let named = workspace.texts("default")?
         if size(members) * named.len() + size(named) * members.len() > MAX_COMPARED { return "too many `members` and `default` folders" }
         for name in named { if name == "" || !is_named(members, name) { return "`$name` in `default` is not a member" } }

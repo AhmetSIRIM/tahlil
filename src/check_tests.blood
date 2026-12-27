@@ -395,9 +395,9 @@ test "a member behind a link is refused as in Blood" {
 
 test "a workspace cannot ask for an endless search" {
     provide { std.sys.MemFs, Repositories([NONE], []) } {
-        let many = "\"a/*\", ".repeat(100_000)
+        let many = "\"a/*\", ".repeat(9_999)
         put_all([("/w/workspace.blood", "Workspace { members: [$many\"**\"], toolchain: \"0.0.25\" }"), ("/w/b/c", "")])?
-        for i in 0..12 { std.sys.Fs.make_dir_all("/w/d$i")? }
+        for i in 0..120 { std.sys.Fs.make_dir_all("/w/d$i")? }
         let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
         assert message == "/w/workspace.blood: too many folders"
     }
