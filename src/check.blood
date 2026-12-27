@@ -29,7 +29,7 @@ pub struct Component {
     pub commit: str = ""
     /// The version in the package's own manifest, or empty if that says nothing.
     pub own_version: str = ""
-    /// The version at the end of a tag such as `http-v1.2.0`, which can belong to this package only.
+    /// The version at the end of a tag such as `http-v1.2.0`, which can belong to one package only.
     pub part_version: str = ""
     /// Whether the package shares its repository with others.
     pub is_part: bool = false
@@ -250,6 +250,7 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
         let tag = p.tag.clone()
         if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone() }
         let version = tahlil.advisory.parse_version(tag)
+        let part_version = version_at_end(tag)
         let place = if version is .Some { "${p.name}@${if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }}" }
             else if p.commit != "" { "${p.name} at commit ${p.commit[..7]}" }
             else { "${p.name} without a version" }
@@ -262,7 +263,7 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
             name: p.name.clone(),
             commit: p.commit.clone(),
             own_version: if has_own { p.version.clone() } else { "" },
-            part_version: version_at_end(p.tag),
+            part_version,
             is_part: p.path != "" || shared.contains_str(p.repository),
         })
     }

@@ -56,7 +56,7 @@ priv fn reason(doubt: Doubt) -> str {
         .Range => "The advisory does not say clearly which versions it is about."
         .Commit => "It is not pinned to a version, and GitHub does not show that it has the fix."
         .Tag => "GitHub does not show that this version is the commit in package.lock."
-        .OwnVersion => "The versions in its tag, its commit and its own manifest do not agree about this."
+        .OwnVersion => "There are signs of more than one version, and they do not agree about this."
         .Name => "The advisory names something else in the same repository."
         .Withdrawn => "GitHub says that the advisory is published and also that it was withdrawn."
     }

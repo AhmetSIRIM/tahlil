@@ -133,12 +133,22 @@ test "a version inside a tag is compared as well" {
     }
 }
 
+test "a version inside the tag of the same commit counts for a package without a tag" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    for (tag, open) in [("a-v0.5.0", true), ("a-v1.0.0", false)] {
+        let lock = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/$tag\"")}${dep("b", url, "")}] }"
+        let report = looked_at(lock, known, [("v1.0.0", "ahead")]).0
+        assert report.contains("Maybe in:  b at commit 80dccb9. ") == open
+    }
+}
+
 test "a tag and a manifest that disagree leave the advisory open" {
     let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
     for (tag, version, open) in [("b-v0.5.0", "1.0.0", true), ("b-v1.0.0", "0.5.0", true), ("b-v1.0.0", "1.0.0", false)] {
         let lock = "Lock { deps: [${dep("b", "https://github.com/o/r", "ref: \"refs/tags/$tag\", version: \"$version\"")}] }"
         let report = looked_at(lock, known, [("v1.0.0", "ahead")]).0
-        assert report.contains("b at commit 80dccb9. The versions in its tag, its commit and its own manifest do not agree about this.\n") == open
+        assert report.contains("b at commit 80dccb9. There are signs of more than one version, and they do not agree about this.\n") == open
     }
 }
 
@@ -268,7 +278,7 @@ test "a tag that is no longer the locked commit proves nothing" {
 test "a package with another version than its tag is not clean" {
     let entry = "LockedDep { name: \"a\", url: \"https://github.com/o/r\", version: \"1.2.0\", hash: \"$HASH\", ref: \"refs/tags/v3.0.0\", commit: \"$COMMIT\", path: \"libs/a\" }"
     let (report, _, _) = looked_at("Lock { deps: [$entry] }", [NONE, ("o/r", "[${advisory("1111", "a", "< 1.5.0", "1.5.0")}]")], [("v3.0.0", "identical")])
-    assert report.contains("Maybe in:  a@3.0.0. The versions in its tag, its commit and its own manifest do not agree about this.\n")
+    assert report.contains("Maybe in:  a@3.0.0. There are signs of more than one version, and they do not agree about this.\n")
 }
 
 test "two packages with one tag but different commits are both looked up" {
