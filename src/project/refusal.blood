@@ -12,9 +12,7 @@ priv const TAKEN_NAMES: [str; 3] = ["main", "environ", "memory"]
 /// correct one may leave a package out.
 pub fn refusal(workspace: tahlil.data.Record) -> str {
     try {
-        for f in workspace.fields {
-            if !is_one_of(["members", "default", "grants", "toolchain"], f.name) { return "a Workspace has no field `${f.name}`" }
-        }
+        workspace.expect("Workspace", ["members", "default", "grants", "toolchain"])?
         if workspace.field("members") is .None { return "a Workspace needs `members`" }
         let members = workspace.texts("members")?
         let named = workspace.texts("default")?
@@ -35,27 +33,17 @@ priv fn size(texts: Vec<str>) -> u64 {
 
 priv fn grants_refusal(workspace: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
     let approved = Set.new<str>()
-    match workspace.field("grants") {
-        .None => {}
-        .Some(.List(grants)) => {
-            for grant in grants {
-                let .Record(record) = grant else { return "`grants` holds something else than a Grant" }
-                let why = grant_refusal(record)?
-                if why != "" { return why }
-                let via = record.texts("via")?
-                if !approved.insert_str_view(via[via.len() - 1]) { return "`grants` names `${via[via.len() - 1]}` twice" }
-            }
-        }
-        .Some(_) => return "the field `grants` is not a list"
+    for grant in workspace.records("grants")? {
+        let why = grant_refusal(grant)?
+        if why != "" { return why }
+        let via = grant.texts("via")?
+        if !approved.insert_str_view(via[via.len() - 1]) { return "`grants` names `${via[via.len() - 1]}` twice" }
     }
     ""
 }
 
 priv fn grant_refusal(grant: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
-    if grant.tag != "Grant" { return "`grants` holds something else than a Grant" }
-    for f in grant.fields {
-        if !is_one_of(["via", "caps", "allow_ffi", "allow_callbacks"], f.name) { return "a Grant has no field `${f.name}`" }
-    }
+    grant.expect("Grant", ["via", "caps", "allow_ffi", "allow_callbacks"])?
     let via = grant.texts("via")?
     let names = Set.new<str>()
     for name in via { if name == "" || !names.insert_str_view(name) { return "`via` has to name each package once" } }

@@ -8,7 +8,9 @@ pub enum Value {
     Name(str)
     List(Vec<Value>)
     Record(Record)
-    /// Something that is written correctly, but that no field read here may hold, such as a number.
+    /// A number as it is written.
+    Number(str)
+    /// Something that is written correctly, but that no field read here may hold.
     Other
 }
 
@@ -86,5 +88,32 @@ pub fn Record.flag(r: Record, name: str) -> bool fails { Unexpected } {
         .Some(.Name("true")) => true
         .Some(.Name("false")) => false
         .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not true or false" }
+    }
+}
+
+/// The records in the list of a field, or none if the field is not there.
+pub fn Record.records(r: Record, name: str) -> Vec<Record> fails { Unexpected } {
+    let out: Vec<Record> = []
+    match r.field(name) {
+        .Some(.List(items)) => {
+            for item in items {
+                if item is .Record(record) { out.push(record.clone()) } else {
+                    fail Unexpected { message: "the field `$name` of ${r.tag} holds something else than records" }
+                }
+            }
+        }
+        .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not a list" }
+        .None => {}
+    }
+    out
+}
+
+/// Refuses a record with another tag, or with a field that is not one of these.
+pub fn Record.expect(r: Record, tag: str, fields: [str]) fails { Unexpected } {
+    if r.tag != tag { fail Unexpected { message: "expected $tag, but found ${r.tag}" } }
+    for f in r.fields {
+        let known = false
+        for name in fields { if f.name == name { known = true } }
+        if !known { fail Unexpected { message: "a ${r.tag} has no field `${f.name}`" } }
     }
 }

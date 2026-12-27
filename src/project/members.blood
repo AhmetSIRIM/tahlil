@@ -32,6 +32,36 @@ pub fn is_named(members: Vec<str>, folder: str) -> bool {
     false
 }
 
+/// Whether a member can be this folder or lie below it. Keeps a search out of all other folders. When in doubt about
+/// two spellings of a name, the answer is yes.
+pub fn leads_to_member(members: Vec<str>, folder: str) -> bool {
+    if !is_usable(folder) { return false }
+    let path = steps(folder)
+    for member in members {
+        if !is_usable(member) { continue }
+        let base = base_of(member)
+        let fits = true
+        for i in 0..std.num.min(path.len(), base.len()) { if !is_like(path[i], base[i]) { fits = false } }
+        if !fits { continue }
+        if path.len() <= base.len() { return true }
+        let below = path.len() - base.len()
+        let reach = reach_of(member)
+        if !has_hidden(path, base.len()) && (reach is .Descendants || (reach is .Children && below == 1)) { return true }
+    }
+    false
+}
+
+/// Whether a file system could take two names for the same one.
+priv fn is_like(a: str, b: str) -> bool {
+    if !is_ascii(a) || !is_ascii(b) { return true }
+    std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b)
+}
+
+priv fn is_ascii(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) > 0x7f { return false } }
+    true
+}
+
 /// How many steps of a path have to be the base of a member, or `.None` if the member cannot include it.
 priv fn base_len(member: str, path: Vec<str>) -> Option<u64> {
     if !is_usable(member) { return .None }
@@ -41,6 +71,9 @@ priv fn base_len(member: str, path: Vec<str>) -> Option<u64> {
     let fits = match reach_of(member) { .Itself => below == 0, .Children => below == 1, .Descendants => below > 0 }
     if fits { .Some(len) } else { .None }
 }
+
+/// Whether a member is one folder and not a pattern.
+fn names_one(member: str) -> bool { reach_of(member) is .Itself }
 
 priv fn reach_of(member: str) -> Reach {
     if member == "**" || member.ends_with("/**") { .Descendants } else if member.ends_with("/*") { .Children } else { .Itself }
@@ -56,7 +89,7 @@ priv fn base_of(member: str) -> Vec<str> {
 }
 
 /// Blood ignores members that lead out of the workspace or into its own `.blood` folder.
-priv fn is_usable(path: str) -> bool {
+fn is_usable(path: str) -> bool {
     if path.contains("\0") || path.contains("\\") || path.contains("//") || path.starts_with("/") { return false }
     if path.len() > 1 && path.byte(1) == ':' && is_letter(path.byte(0)) { return false }
     for step in path.split("/") { if step == ".." { return false } }

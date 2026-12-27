@@ -139,9 +139,10 @@ priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
     }
     if c == '[' { return .List(read_list(mut r, depth)?) }
     if is_digit(c) || (c == '-' && is_digit(peek(r, 1))) {
+        let start = r.at
         r.at += 1
         while is_digit(peek(r)) || is_word_start(peek(r)) || (peek(r) == '.' && is_digit(peek(r, 1))) { r.at += 1 }
-        return .Other
+        return .Number(r.text[start..r.at].clone())
     }
     if c == '.' {
         r.at += 1

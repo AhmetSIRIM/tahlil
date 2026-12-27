@@ -1,0 +1,55 @@
+namespace tahlil.project
+
+/// A workspace that asks for a longer search gives an error.
+priv const MAX_FOLDERS: u64 = 200_000
+priv const MAX_LOOKS: u64 = 1_000_000
+
+/// The manifests of the packages that belong to a project: the one package, or the members of the workspace.
+pub fn Root.packages(root: Root) -> Vec<Root> needs { std.sys.Fs } fails { tahlil.Failure } {
+    if root.manifest.tag == "Package" { return [root.clone()] }
+    let members = tahlil.project.texts(root, "members")?
+    for member in members {
+        let why = if !is_usable(member) { "is not inside the project" } else if names_one(member) && !holds_package(std.path.join(root.folder, member))? { "has no package.blood" } else { "" }
+        if why != "" { fail tahlil.Failure { message: "${root.path}: the member `$member` $why" } }
+    }
+    let out: Vec<Root> = []
+    let open: Vec<str> = [""]
+    let seen: u64 = 0
+    let looks: u64 = 0
+    while (try open.pop()) is .Ok(folder) {
+        seen += 1
+        if seen > MAX_FOLDERS { fail tahlil.Failure { message: "${root.path}: too many folders" } }
+        let path = std.path.join(root.folder, folder)
+        if folder == "" || is_member(root.folder, members, folder) {
+            if read_manifest(path, "package.blood")? is .Some(package) { out.push(package.clone()) }
+        }
+        let (names, links) = folders_in(path)?
+        looks += (names.len() + links.len()) * members.len()
+        if looks > MAX_LOOKS { fail tahlil.Failure { message: "${root.path}: too many folders" } }
+        for name in links {
+            let next = if folder == "" { name.clone() } else { "$folder/$name" }
+            if leads_to_member(members, next) { fail tahlil.Failure { message: "$path/$name: this is a link, and Blood refuses it for a member" } }
+        }
+        for name in names {
+            let next = if folder == "" { name.clone() } else { "$folder/$name" }
+            if leads_to_member(members, next) { open.push(next) }
+        }
+    }
+    out
+}
+
+priv fn holds_package(folder: str) -> bool needs { std.sys.Fs } fails { tahlil.Failure } { read_file(std.path.join(folder, "package.blood"))? is .Some }
+
+/// The names of the folders in a folder. A link to a folder counts as well, but its name comes back in the second list.
+priv fn folders_in(path: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { tahlil.Failure } {
+    let entries = try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$path: $kind" }
+    }
+    let links: Vec<str> = []
+    for e in entries { if e.kind is .Symlink && leads_to_folder(std.path.join(path, e.name)) { links.push(e.name.clone()) } }
+    ([e.name.clone() for e in entries if e.kind is .Dir], links)
+}
+
+priv fn leads_to_folder(link: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(link)?)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+}

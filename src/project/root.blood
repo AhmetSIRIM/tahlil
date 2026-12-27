@@ -21,13 +21,11 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
     let at = start.clone()
     loop {
         if read_manifest(at, "workspace.blood")? is .Some(workspace) {
+            let why = refusal(workspace.manifest)
+            if why != "" { fail tahlil.Failure { message: "${workspace.path}: $why" } }
             if package is .Some(found) {
                 let members = tahlil.project.texts(workspace, "members")?
-                if !is_member(at, members, std.path.relative(at, found.folder)) {
-                    let why = refusal(workspace.manifest)
-                    if why != "" { fail tahlil.Failure { message: "${workspace.path}: $why" } }
-                    return alone(found)?
-                }
+                if !is_member(at, members, std.path.relative(at, found.folder)) { return alone(found)? }
             }
             return workspace.clone()
         }
@@ -110,6 +108,9 @@ pub fn Root.toolchain(root: Root) -> Option<str> fails { tahlil.Failure } {
     }
     .Some(version)
 }
+
+/// The name of a package, or its folder if the manifest has none.
+pub fn Root.name(root: Root) -> str fails { tahlil.Failure } { tahlil.project.text(root, "name")? ?? root.folder.clone() }
 
 /// Whether a text is a version as Blood pins it: three plain numbers.
 pub fn is_version(text: str) -> bool {

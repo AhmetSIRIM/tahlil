@@ -1,0 +1,138 @@
+namespace tahlil.project
+
+/// Where Blood and its own packages come from.
+pub const BLOOD_REPOSITORY: str = "anomalyco/blood"
+
+/// Where a manifest takes a package from.
+@derive(Copy, Eq, Show)
+enum Origin {
+    /// A folder of the project.
+    Here
+    Blood
+    Git
+}
+
+/// A package as a manifest asks for it.
+@derive(Eq, Show)
+struct Wanted {
+    pub name: str
+    pub origin: Origin
+    pub url: str = ""
+    pub path: str = ""
+    pub rev: str = ""
+    /// The whole name in Git, or `.None` if the manifest leaves it open.
+    pub ref: Option<str> = .None
+    /// The lowest version that fits.
+    pub version: str = ""
+    pub hash: str = ""
+    /// Whether the package is only needed for tests.
+    pub test_only: bool = false
+}
+
+/// Whether the lock still has what the manifest asks for. Blood compares the same way.
+fn Wanted.fits(w: Wanted, p: Package) -> bool {
+    if p.test_only && !w.test_only { return false }
+    match w.origin {
+        .Here => p.url == "" && p.ref == "" && p.path == ""
+        .Blood => p.repository == BLOOD_REPOSITORY && p.path != "" && is_hex(p.rev, 40) && (w.ref is .None || w.ref == .Some(p.ref.clone()))
+        .Git => {
+            // Blood writes `github:owner/name` in its long form into the lock.
+            let same_url = w.url == p.url || (w.url.starts_with("github:") && (try github_repository(w.url)) == .Ok(p.repository.clone()))
+            // A tag or a branch is locked with its commit, never with another name.
+            let same_pin = if w.ref is .Some("") | .None { w.rev == "" || w.rev == p.rev } else { is_hex(p.rev, 40) }
+            same_url && same_pin && w.path == p.path && (w.ref is .None || w.ref == .Some(p.ref.clone()))
+                && (w.hash == "" || w.hash == p.hash) && (w.version == "" || is_enough(p.version, w.version))
+        }
+    }
+}
+
+/// Whether a version is at least the wanted one and compatible with it.
+priv fn is_enough(version: str, wanted: str) -> bool {
+    let (.Some(has), .Some(least)) = (tahlil.advisory.parse_version(version), tahlil.advisory.parse_version(wanted)) else { return false }
+    if has.cmp_precedence(least) is .Less || has.major != least.major { return false }
+    has.major != 0 || (has.minor == least.minor && (has.minor != 0 || has.patch == least.patch))
+}
+
+/// The packages that the manifests of a project ask for.
+fn wanted_packages(root: Root) -> Vec<Wanted> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let out: Vec<Wanted> = []
+    // Blood's packages always have the version of the Blood that builds the project.
+    let blood_ref: Option<str> = if root.toolchain()? is .Some(version) { .Some("refs/tags/v$version") } else { .None }
+    let members = root.packages()?
+    let names = Set.new<str>()
+    let folders: Vec<Option<std.sys.FileId>> = []
+    for package in members {
+        let _ = names.insert_str_view(package.name()?)
+        folders.push(folder_id(package.folder))
+    }
+    for package in members {
+        try {
+            for name in ["deps", "test_deps"] {
+                for dep in package.manifest.records(name)? {
+                    let wanted = read_wanted(dep, blood_ref)?
+                    wanted.test_only = name == "test_deps"
+                    if wanted.origin is .Here {
+                        // Another folder could bring packages that tahlil would not see.
+                        let is_known = if wanted.path == "" { names.contains_str(wanted.name) }
+                            else { let id = folder_id(std.path.join(package.folder, wanted.path)); id is .Some && folders.contains(id) }
+                        if !is_known { fail tahlil.data.Unexpected { message: "`${wanted.name}` is not a package of this project" } }
+                    }
+                    out.push(wanted)
+                }
+            }
+        } catch { tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "${package.path}: $message" } }
+    }
+    out
+}
+
+priv fn read_wanted(dep: tahlil.data.Record, blood_ref: Option<str>) -> Wanted fails { tahlil.data.Unexpected } {
+    dep.expect("Dep", ["name", "source", "caps", "allow_ffi", "allow_callbacks"])?
+    let name = dep.text("name")? ?? fail tahlil.data.Unexpected { message: "a Dep needs a `name`" }
+    let source = match dep.field("source") {
+        .None => "Workspace"
+        .Some(.Name(word)) => word.clone()
+        .Some(.Record(from)) => "${from.tag} {}"
+        .Some(_) => ""
+    }
+    match variant(source) {
+        "Workspace" => Wanted { name, origin: .Here }
+        "Path {}" => if dep.field("source") is .Some(.Record(from)) { Wanted { name, origin: .Here, path: read_path(from)? } } else { Wanted { name, origin: .Here } }
+        "Blood" => Wanted { name, origin: .Blood, ref: blood_ref.clone() }
+        "Git {}" => if dep.field("source") is .Some(.Record(from)) { read_git(name, from)? } else { Wanted { name, origin: .Git } }
+        _ => fail tahlil.data.Unexpected { message: "tahlil does not know the `source` of `$name`" }
+    }
+}
+
+priv fn read_git(name: str, from: tahlil.data.Record) -> Wanted fails { tahlil.data.Unexpected } {
+    from.expect(from.tag, ["url", "rev", "tag", "branch", "version", "hash", "path"])?
+    let tag = from.text("tag")? ?? ""
+    let branch = from.text("branch")? ?? ""
+    let rev = from.text("rev")? ?? ""
+    let url = from.text("url")? ?? ""
+    if url.starts_with("github:") && (try url.split_once("@")) is .Ok(halves) {
+        let pin = halves.after.clone()
+        url = halves.before.clone()
+        if is_hex(pin, 40) { rev = pin } else { tag = pin }
+    }
+    if (tag != "" && (branch != "" || rev != "")) || (branch != "" && rev != "") { fail tahlil.data.Unexpected { message: "`$name` can have only one of `tag`, `branch` and `rev`" } }
+    let ref: Option<str> = if tag != "" { .Some("refs/tags/$tag") } else if branch != "" { .Some("refs/heads/$branch") }
+        else if rev != "" { .Some("") } else { .None }
+    Wanted { name: name.clone(), origin: .Git, url, path: from.text("path")? ?? "", rev, ref, version: from.text("version")? ?? "", hash: from.text("hash")? ?? "" }
+}
+
+priv fn read_path(from: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
+    from.expect(from.tag, ["path"])?
+    let path = from.text("path")? ?? ""
+    if path == "" { fail tahlil.data.Unexpected { message: "a Path needs a `path`" } }
+    path
+}
+
+priv fn folder_id(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try {
+        let stat = std.sys.Fs.stat(path)?
+        if stat.kind is .Dir { stat.file_id() } else { .None }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// `Git` for `.Git` as well as for `DepSource.Git`.
+priv fn variant(tag: str) -> str { if tag.starts_with("DepSource.") { tag[10..].clone() } else { tag.clone() } }

@@ -5,6 +5,8 @@ namespace tahlil
 pub struct Failure {
     pub message: str
     pub status: u8 = 1
+    /// Whether the next question to GitHub would most likely fail as well.
+    pub is_general: bool = false
 }
 
 /// A command line that makes no sense.
