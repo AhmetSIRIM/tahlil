@@ -34,13 +34,25 @@ pub fn parse_response(text: str) -> Response fails { NotHttp } {
         let headers: Vec<(str, str)> = []
         for i in 1..lines.len() {
             let colon = lines[i].find(":") ?? fail NotHttp {}
-            // A space here is a continued line or a damaged name. Either could hide a header that matters.
-            let name = lines[i][..colon]
-            if name == "" || name.contains(" ") || name.contains("\t") { fail NotHttp {} }
+            // A continued line, a damaged name or a lone line break could hide a header that matters.
+            if !is_header_name(lines[i][..colon].clone()) || has_control(lines[i]) { fail NotHttp {} }
             headers.push((std.text.ascii_lower_str(lines[i][..colon].clone()), lines[i][colon + 1..].trim().clone()))
         }
         return Response { status, headers, body: text[at..].clone() }
     }
+}
+
+priv fn is_header_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    name != ""
+}
+
+priv fn has_control(line: str) -> bool {
+    for i in 0..line.len() { if (line.byte(i) < ' ' && line.byte(i) != '\t') || line.byte(i) == 0x7f { return true } }
+    false
 }
 
 /// The value of a header that must not come twice, or an empty text.
