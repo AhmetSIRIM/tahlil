@@ -109,7 +109,8 @@ look at:
 
 If tahlil cannot get the advisories or cannot read them, you get an error and never a clean result. If an advisory does
 not say in a readable way which versions it is about, tahlil shows it and says so. Advisories that were withdrawn do
-not count, but the report mentions them.
+not count, but the report mentions them. If GitHub calls an advisory published and withdrawn at the same time, tahlil
+says that it cannot tell.
 
 tahlil only reads the manifest and the lock file. It never builds or runs the project.
 
