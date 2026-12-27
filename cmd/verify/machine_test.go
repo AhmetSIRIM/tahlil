@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	quietCurl = "#!/bin/sh\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n"
+	// Like the real one, it reads its settings before it ends.
+	quietCurl = "#!/bin/sh\n/bin/cat > /dev/null\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n"
 	goodBlood = "#!/bin/sh\necho 'blood 0.0.25 (store vintage #e480e909)'\n"
 	manifest  = `Package { name: "p", deps: [Dep { name: "a", source: .Git { url: "https://github.com/o/r", tag: "v1.0.0" } }] }`
 	lock      = `Lock { deps: [LockedDep { name: "a", url: "https://github.com/o/r", version: "0.1.0", hash: "blake3:0000000000000000000000000000000000000000000000000000000000000000", commit: "80dccb9209ebe7b503c067dc830fcbd4aa2e74eb", ref: "refs/tags/v1.0.0" }] }`
@@ -200,7 +201,7 @@ func TestAScriptOutsideFindsNoProgramOfTheProject(t *testing.T) {
 	c := newComputer(t)
 	c.write(filepath.Join(c.project, "bin", "helper"), "#!/bin/sh\necho started > \"$NOTE\"\n")
 	c.link(filepath.Join(c.project, "bin"), filepath.Join(c.programs, "more"))
-	c.write(filepath.Join(c.programs, "curl"), "#!/bin/sh\nhelper\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n")
+	c.write(filepath.Join(c.programs, "curl"), "#!/bin/sh\n/bin/cat > /dev/null\nhelper\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n")
 	c.write(filepath.Join(c.programs, "blood"), "#!/bin/sh\nhelper\noutside\necho 'blood 0.0.25'\n")
 	c.write(filepath.Join(c.programs, "outside"), "#!/bin/sh\necho found > \"$NOTE.outside\"\n")
 	for _, first := range []string{filepath.Join(c.project, "bin"), filepath.Join(c.programs, "more"), "Project/bin", ""} {
