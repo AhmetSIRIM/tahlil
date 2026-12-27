@@ -16,6 +16,10 @@ priv const MAX_FIELDS: u64 = 256
 priv struct Reader {
     text: str
     at: u64
+    /// The place of the last `///` that no value has followed yet. Blood refuses a file that ends with one.
+    open_doc: Option<u64> = .None
+    /// The first `///` behind something else on its line, which Blood refuses as well.
+    late_doc: Option<u64> = .None
 }
 
 /// Reads a file that holds one value. Like Blood, it refuses fields that are written twice.
@@ -23,7 +27,13 @@ pub fn parse(text: str) -> Value fails { Damaged } {
     let r = Reader { text: text.clone(), at: 0 }
     skip_start(mut r)
     let value = read_value(mut r, 0)?
+    r.open_doc = .None
     skip_space(mut r)
+    let wrong_doc = if r.late_doc is .Some { r.late_doc } else { r.open_doc }
+    if wrong_doc is .Some(at) {
+        r.at = at
+        fail damaged(r, "a `///` comment cannot stand here")
+    }
     if r.at < r.text.len() { fail damaged(r, "expected the end of the file") }
     value
 }
@@ -66,6 +76,17 @@ priv fn peek(r: Reader, ahead: u64 = 0) -> u8 {
     if r.at + ahead < r.text.len() { r.text.byte(r.at + ahead) } else { 0 }
 }
 
+/// Whether only white space stands before the reader on its line.
+priv fn starts_line(r: Reader) -> bool {
+    let i = r.at
+    while i > 0 && !is_line_end(r.text.byte(i - 1)) {
+        let c = r.text.byte(i - 1)
+        if c != ' ' && !(c >= '\t' && c <= '\r') { return i == 3 && r.text.starts_with("\u{feff}") }
+        i -= 1
+    }
+    true
+}
+
 /// Skips white space and comments.
 priv fn skip_space(mut r: Reader) {
     while r.at < r.text.len() {
@@ -73,6 +94,10 @@ priv fn skip_space(mut r: Reader) {
         if c == ' ' || (c >= '\t' && c <= '\r') {
             r.at += 1
         } else if c == '/' && peek(r, 1) == '/' {
+            if peek(r, 2) == '/' {
+                r.open_doc = .Some(r.at)
+                if r.late_doc is .None && !starts_line(r) { r.late_doc = .Some(r.at) }
+            }
             skip_line(mut r)
         } else {
             return
@@ -121,6 +146,7 @@ priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
         tag.push(".")
         tag.push(read_word(mut r)?)
     }
+    if c == '.' && (tag == "true" || tag == "false") { return .Other }
     let behind = r.at
     skip_space(mut r)
     if peek(r) == '{' {
