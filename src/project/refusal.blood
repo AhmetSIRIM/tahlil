@@ -1,7 +1,7 @@
 namespace tahlil.project
 
-/// More comparisons than this only happen in files that want to waste time.
-priv const MAX_COMPARISONS: u64 = 1_000_000
+/// More bytes to compare than this only happen in files that want to waste time.
+priv const MAX_COMPARED: u64 = 5_000_000
 
 priv const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
 
@@ -18,12 +18,19 @@ pub fn refusal(workspace: tahlil.data.Record) -> str {
         if workspace.field("members") is .None { return "a Workspace needs `members`" }
         let members = workspace.texts("members")?
         let named = workspace.texts("default")?
-        if members.len() * named.len() > MAX_COMPARISONS { return "too many `members` and `default` folders" }
+        if size(members) * named.len() + size(named) * members.len() > MAX_COMPARED { return "too many `members` and `default` folders" }
         for name in named { if name == "" || !is_named(members, name) { return "`$name` in `default` is not a member" } }
         let version = workspace.text("toolchain")? ?? "0.0.0"
         if !is_version(version) { return "`$version` is not a Blood version such as 0.0.25" }
         grants_refusal(workspace)?
     } catch { tahlil.data.Unexpected { message } => message }
+}
+
+/// The number of bytes, and one more for each text.
+priv fn size(texts: Vec<str>) -> u64 {
+    let out: u64 = 0
+    for text in texts { out += text.len() + 1 }
+    out
 }
 
 priv fn grants_refusal(workspace: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {

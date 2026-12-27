@@ -78,6 +78,11 @@ test "a workspace that Blood refuses never leaves a package out" {
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"] }] }",
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: 1 }] }",
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: .true }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: r#true }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net], allow_ffi: r#false }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Fs\n.r#Net] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: true }\n.r#Grant { via: [\"a\", \"c\"], allow_ffi: true }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: true, allow_callbacks: [\"__blood_x\"] }] }",
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net], x: 1 }] }",
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net], allow_callbacks: [\"c\"] }] }",
             "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: true, allow_callbacks: [\"1c\"] }] }",
@@ -100,6 +105,9 @@ test "a workspace cannot ask for endless work" {
         put("/w/app/package.blood", "Package { name: \"p\" }")?
         let many = "\"dd\", ".repeat(1001)
         put("/w/workspace.blood", "Workspace { members: [$many], default: [$many] }")?
+        assert found("/w/app") == "/w/workspace.blood: too many `members` and `default` folders"
+        let short = "\"z\", ".repeat(1000)
+        put("/w/workspace.blood", "Workspace { members: [\"${"./".repeat(10_000)}z\"], default: [$short] }")?
         assert found("/w/app") == "/w/workspace.blood: too many `members` and `default` folders"
     }
 }
