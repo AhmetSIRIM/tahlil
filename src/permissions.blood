@@ -1,0 +1,81 @@
+namespace tahlil
+
+/// Blood allows no longer names for packages.
+priv const MAX_NAME_LEN: u64 = 128
+
+priv const C_CODE: str = "C code"
+
+/// What a package may do, in the words of `caps`, and `C code` for `allow_ffi`.
+fn permissions_of(package: tahlil.project.Package) -> Vec<str> {
+    let out: Vec<str> = if package.rights.allows_c { [C_CODE] } else { [] }
+    for cap in package.rights.caps { out.push(cap.clone()) }
+    out
+}
+
+/// What each package may do, for a person at a terminal. `open` are the packages of the project that name no limit.
+pub fn list_permissions(packages: Vec<tahlil.project.Package>, open: Vec<str>) -> str {
+    let out: str = ""
+    for p in packages {
+        let all = permissions_of(p)
+        out.push("${shorten(p.name)} ${shorten(p.version_text())}${if p.test_only { " (only in tests)" } else { "" }}\n")
+        out.push("    ${if all.is_empty() { "nothing on its own" } else { std.text.join(all, ", ") }}\n")
+    }
+    if packages.is_empty() { out.push("The project has no packages from outside.\n") }
+    out.push("\n$NOTES\n")
+    if !open.is_empty() { out.push("\n$OPEN_PACKAGES\n    ${std.text.join([shorten(name) for name in open], ", ")}\n") }
+    out
+}
+
+/// The permissions that packages have now but did not have before, as Markdown for a pull request.
+pub fn compare_permissions(before: Vec<tahlil.project.Package>, now: Vec<tahlil.project.Package>, open: Vec<str>) -> str {
+    let places = Map.new<str, u64>()
+    for i in 0..before.len() { places.insert(before[i].name.clone(), i) }
+    let rows: str = ""
+    for p in now {
+        let old: Option<tahlil.project.Package> = if (try places.get(p.name)) is .Ok(i) { .Some(before[i].clone()) } else { .None }
+        let (known, change) = compare_package(old, p)
+        let added: Vec<str> = [in_code(word) for word in permissions_of(p) if !known.contains(word)]
+        let mark = if p.test_only { " (only in tests)" } else { "" }
+        if !added.is_empty() { rows.push("| ${in_code(p.name)}$mark | $change | ${std.text.join(added, ", ")} |\n") }
+    }
+    let out: str = if rows == "" { "No package in package.lock asks for new permissions.\n" } else { "### New permissions\n\n| Package | Version | New |\n|---|---|---|\n$rows" }
+    out.push("\n$NOTES\n")
+    if !open.is_empty() { out.push("\n$OPEN_PACKAGES ${std.text.join([in_code(name) for name in open], ", ")}\n") }
+    out
+}
+
+/// The permissions that a package already had, and what happened to it.
+priv fn compare_package(old: Option<tahlil.project.Package>, now: tahlil.project.Package) -> (Vec<str>, str) {
+    let version = in_code(now.version_text())
+    let .Some(before) = old else { return ([], "new, $version") }
+    if !before.has_same_source(now) { return ([], "now from another place, $version") }
+    if before.test_only && !now.test_only { return ([], "no longer only in tests, $version") }
+    let older = in_code(before.version_text())
+    (permissions_of(before), if older == version { version } else { "$older to $version" })
+}
+
+/// Text from strangers as a code span in a Markdown table. GitHub makes no links or mentions in it, and the signs
+/// that could end the span or the cell are replaced.
+fn in_code(text: str) -> str {
+    let out: str = "`"
+    for c in shorten(text).chars() { if c == 0x60 || c == 0x7c || c == 0x5c { out.push("?") } else { std.text.push_char(mut out, c) } }
+    if out.len() == 1 { out.push("?") }
+    out.push("`")
+    out
+}
+
+/// Printable text of a length that nobody can fill a report with.
+fn shorten(text: str) -> str {
+    let out: str = ""
+    let len: u64 = 0
+    for c in printable(text).chars() {
+        len += 1
+        if len > MAX_NAME_LEN { out.push("..."); break }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv const NOTES: str = "C code can do everything, whatever else is listed. Every package can also use what your code hands to it.\nThis comes from package.lock, so the packages of the project itself are not in it.\nWhether your project approves this is not checked here. Blood does that when it builds."
+
+priv const OPEN_PACKAGES: str = "These packages of the project have no `caps`, so they may do everything:"

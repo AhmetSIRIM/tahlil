@@ -1,0 +1,1 @@
+Package { name: "example", toolchain: "0.0.25", caps: [.Net, .Random], deps: [Dep { name: "csrf", source: .Git { url: "https://github.com/gorilla/csrf", tag: "v1.7.2" }, caps: [.Net, .Random], allow_ffi: true }] }

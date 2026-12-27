@@ -81,6 +81,28 @@
       "status": 0,
       "says": "Checked Blood 0.0.25 and 1 package.",
       "vulnerabilities": []
+    },
+    {
+      "repository": "anomalyco/blood-watch",
+      "commit": "405932fd8ca80c6b254bff035e17442fb6856058",
+      "permissions": true,
+      "status": 0,
+      "says": "http 0.0.22\n    Clock, Fs, Net, Process, Random, Scheduler\n"
+    },
+    {
+      "repository": "jamesward/bloodletter",
+      "commit": "16788d22f2620e053ecfb6d9bdf8b8eaa95b4876",
+      "permissions": true,
+      "since": "f48374dfa02e8905a60e259c732c9d9b75b33ec0",
+      "status": 0,
+      "says": "No package in package.lock asks for new permissions.\n"
+    },
+    {
+      "folder": "testdata/packages/new-permissions",
+      "permissions": true,
+      "since": "older.lock",
+      "status": 0,
+      "says": "| `csrf` | `1.7.1` to `1.7.2` | `C code`, `Net` |\n"
     }
   ]
 }

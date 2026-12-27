@@ -6,7 +6,7 @@ priv const MAX_MEMBERS: u64 = 10_000
 /// More bytes to compare than this only happen in files that want to waste time.
 priv const MAX_COMPARED: u64 = 50_000_000
 
-priv const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
+const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
 
 /// Names that no callback may have, because C or Blood uses them.
 priv const TAKEN_NAMES: [str; 3] = ["main", "environ", "memory"]
@@ -62,7 +62,7 @@ priv fn grant_refusal(grant: tahlil.data.Record) -> str fails { tahlil.data.Unex
     ""
 }
 
-priv fn is_one_of(words: [str], word: str) -> bool {
+fn is_one_of(words: [str], word: str) -> bool {
     for w in words { if w == word { return true } }
     false
 }

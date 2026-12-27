@@ -31,6 +31,10 @@ type project struct {
 	Commit     string `json:"commit"`
 	// Folder is where tahlil runs in the project. Empty means at the top.
 	Folder string `json:"folder"`
+	// Permissions runs "tahlil permissions" instead of the search for vulnerabilities.
+	Permissions bool `json:"permissions"`
+	// Since is a commit of the repository, or a file next to the example, with the older package.lock to compare.
+	Since  string `json:"since"`
 	Status int    `json:"status"`
 	// Says is a part of what tahlil prints.
 	Says            string   `json:"says"`
@@ -77,7 +81,12 @@ func verify(tahlil, cache, list string) error {
 				return fmt.Errorf("%s: %w", p.Repository, err)
 			}
 		}
-		status, output, err := run(program, filepath.Join(folder, filepath.FromSlash(p.Folder)))
+		folder = filepath.Join(folder, filepath.FromSlash(p.Folder))
+		arguments, err := p.arguments(cache, folder)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name(p), err)
+		}
+		status, output, err := run(program, arguments)
 		if err != nil {
 			return err
 		}
@@ -103,8 +112,27 @@ func verify(tahlil, cache, list string) error {
 
 func name(p project) string { return strings.Trim(p.Repository+"/"+p.Folder, "/") }
 
-func run(program, folder string) (int, string, error) {
-	output, err := exec.Command(program, folder).CombinedOutput()
+// arguments is the command line for tahlil.
+func (p project) arguments(cache, folder string) ([]string, error) {
+	if !p.Permissions {
+		return []string{folder}, nil
+	}
+	if p.Since == "" {
+		return []string{"permissions", folder}, nil
+	}
+	lock := filepath.Join(folder, p.Since)
+	if p.Repository != "" {
+		older, err := fetch(cache, p.Repository, p.Since)
+		if err != nil {
+			return nil, err
+		}
+		lock = filepath.Join(older, filepath.FromSlash(p.Folder), "package.lock")
+	}
+	return []string{"permissions", "--since", lock, folder}, nil
+}
+
+func run(program string, arguments []string) (int, string, error) {
+	output, err := exec.Command(program, arguments...).CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, "", err
