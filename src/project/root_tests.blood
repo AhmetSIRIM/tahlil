@@ -29,7 +29,14 @@ test "source code named workspace.blood is no manifest" {
     provide { std.sys.MemFs } {
         put("/a/workspace.blood", "// Code\nnamespace a\n")?
         put("/a/package.blood", "Package { name: \"a\", toolchain: \"0.0.25\" }")?
-        assert found("/a") == "/a/package.blood"
+        assert found("/a").starts_with("/a/workspace.blood: this is not a Workspace")
+        put("/b/package.blood", "Package { name: \"b\" }")?
+        for text in ["", "// Only a comment", "namespace\tq", "\u{feff}namespace q", "test \"a\" {}", "Workspaces {}", "Workspace"] {
+            put("/b/src/workspace.blood", text)?
+            assert found("/b/src") == "/b/package.blood"
+        }
+        put("/b/src/workspace.blood", "#!/x\n/// Docs\n. Workspace // c\n{ members: [] }")?
+        assert found("/b/src") == "/b/src/workspace.blood"
     }
 }
 
@@ -47,11 +54,42 @@ test "a manifest that cannot be read is an error" {
     }
 }
 
-test "members can hold wildcards" {
-    assert is_member(["pkg/*"], "pkg/a") && !is_member(["pkg/*"], "pkg") && !is_member(["pkg/*"], "pkg/a/b")
-    assert is_member(["pkg/a-*-c"], "pkg/a-b-c") && !is_member(["pkg/a-*-c"], "pkg/a-b-d")
-    assert is_member(["pkg/**"], "pkg/a/b") && !is_member(["pkg/**"], "pkg")
-    assert is_member(["./app/"], "app") && !is_member([], "app")
+test "members are read as Blood reads them" {
+    provide { std.sys.MemFs } {
+        let wrong: Vec<str> = []
+        for (member, folder) in [("app", "app"), ("./app/", "app"), ("pkg/*", "pkg/a"), ("pkg/**", "pkg/a/b"), ("**", "a"), ("**", "a/b"), (".hid", ".hid")] {
+            if !is_member("/w", [member.clone()], folder) { wrong.push("$member leaves out $folder") }
+        }
+        for (member, folder) in [
+            ("pkg/*", "pkg"), ("pkg/*", "pkg/a/b"), ("pkg/**", "pkg"), ("pkg/a-*", "pkg/a-b"), ("*", "app"), ("*/core", "a/core"),
+            ("pkg/*", "pkg/.hid"), ("pkg/**", "pkg/x/.hid"), ("**", ".hid/a"), ("pkg//a", "pkg/a"), ("/app", "app"), ("x/../app", "app"),
+            ("**", ".blood/a"), (".blood/*", ".blood/a"), ("App", "app"),
+        ] { if is_member("/w", [member.clone()], folder) { wrong.push("$member includes $folder") } }
+        assert wrong == []
+        assert !is_member("/w", [], "app")
+    }
+}
+
+test "a file system that ignores case makes one folder of two names" {
+    provide { std.sys.Host } {
+        let made = "${std.sys.temp_dir()}/tahlil-test-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$made/app/a")?
+        defer { let _ = try std.sys.Fs.remove_tree(made) }
+        let top = std.sys.Fs.resolve(made)?
+        let same = (try std.sys.Fs.stat("$top/App")).is_ok()
+        assert is_member(top, ["App"], "app") == same
+        assert is_member(top, ["App/*"], "app/a") == same
+        assert !is_member(top, ["other"], "app")
+    }
+}
+
+test "links are refused as in Blood" {
+    provide { std.sys.MemFs } {
+        put("/a/package.blood", "Package { name: \"a\", toolchain: \"0.0.25\" }")?
+        std.sys.Fs.make_dir_all("/a/sub")?
+        std.sys.Fs.symlink("/nowhere", "/a/sub/package.blood")?
+        assert found("/a/sub") == "/a/sub/package.blood: this is a link, and Blood does not follow it"
+    }
 }
 
 test "a version is three plain numbers" {
