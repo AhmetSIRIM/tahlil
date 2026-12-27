@@ -55,7 +55,7 @@ func TestCurlKeepsTheTokenOutOfItsArguments(t *testing.T) {
 	if notes["folder"] != "/\n" {
 		t.Errorf("curl runs in %q", notes["folder"])
 	}
-	for _, line := range []string{"proto = \"=https\"", "header = \"Authorization: Bearer secret-token\"", "url = \"https://api.github.com/repos/anomalyco/blood/security-advisories?per_page=100\""} {
+	for _, line := range []string{"max-filesize = 33554432", "proto = \"=https\"", "header = \"Authorization: Bearer secret-token\"", "url = \"https://api.github.com/repos/anomalyco/blood/security-advisories?per_page=100\""} {
 		if !strings.Contains(notes["input"], line+"\n") {
 			t.Errorf("curl does not get %s", line)
 		}
