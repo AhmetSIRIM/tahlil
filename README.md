@@ -117,7 +117,11 @@ Exceptions {
 
 All three fields are needed. `until` is the last day on which the exception counts, in UTC. The vulnerability stays in
 the report, with your reason, but it no longer changes the status. The report also names exceptions that have ended and
-those that fit nothing. If tahlil cannot read the file, or finds it beside another package of the project, you get an error.
+those that fit nothing. If tahlil cannot read the file, or finds it beside another package of the project, you get an
+error.
+
+An exception is about the advisory, not about one package. If the same advisory later holds for another package too, it
+is accepted there as well. The report always names all packages that it holds for.
 
 ## What your packages may do
 
@@ -165,7 +169,7 @@ not say in a readable way which versions it is about, tahlil shows it and says s
 not count, but the report mentions them. If GitHub calls an advisory published and withdrawn at the same time, tahlil
 says that it cannot tell.
 
-tahlil only reads the manifest and the lock file. It never builds or runs the project.
+tahlil only reads the manifests, the lock file and `tahlil.exceptions`. It never builds or runs the project.
 
 ## Why curl
 
