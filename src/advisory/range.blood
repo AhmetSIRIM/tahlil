@@ -23,6 +23,7 @@ pub fn match_range(range: str, version: semver.Version) -> Match {
         let .Some(limit) = parse_limit(part.trim()) else { return .Unclear }
         limits.push(limit)
     }
+    for limit in limits { if is_puzzling(version, limit.version) { return .Unclear } }
     let held: u64 = 0
     for limit in limits { if limit.holds_for(version) { held += 1 } }
     if held == limits.len() { return .Inside }
@@ -36,6 +37,28 @@ pub fn match_range(range: str, version: semver.Version) -> Match {
 priv fn is_between(version: semver.Version, a: semver.Version, b: semver.Version) -> bool {
     let first = version.cmp_precedence(a)
     first == b.cmp_precedence(version)
+}
+
+/// Whether two pre-releases of the same version cannot be put in order. `rc10` comes before `rc2` by the rules, because
+/// only a dot makes the number count, but people mean it the other way round.
+priv fn is_puzzling(a: semver.Version, b: semver.Version) -> bool {
+    if a.major != b.major || a.minor != b.minor || a.patch != b.patch { return false }
+    let (first, second) = (pre_release_of(a), pre_release_of(b))
+    first != "" && second != "" && first != second && (has_glued_number(first) || has_glued_number(second))
+}
+
+priv fn pre_release_of(version: semver.Version) -> str {
+    let text = "$version"
+    if (try text.find("-")) is .Ok(at) { text[at + 1..].clone() } else { "" }
+}
+
+/// Whether a number follows a letter without a dot, as in `rc1`.
+priv fn has_glued_number(text: str) -> bool {
+    for i in 1..text.len() {
+        let is_digit = text.byte(i) >= '0' && text.byte(i) <= '9'
+        if is_digit && text.byte(i - 1) != '.' && (text.byte(i - 1) < '0' || text.byte(i - 1) > '9') { return true }
+    }
+    false
 }
 
 priv struct Limit {
