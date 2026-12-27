@@ -28,7 +28,7 @@ pub fn parse_response(text: str) -> Response fails { NotHttp } {
         at = end + 4
         let lines = head.split("\r\n")
         let words = lines[0].split(" ")
-        if !lines[0].starts_with("HTTP/") || words.len() < 2 || words[1].len() != 3 { fail NotHttp {} }
+        if !lines[0].starts_with("HTTP/") || has_control(lines[0]) || words.len() < 2 || words[1].len() != 3 { fail NotHttp {} }
         let status = std.num.parse_u64(words[1]) ?? fail NotHttp {}
         if status < 200 { continue }
         let headers: Vec<(str, str)> = []
@@ -67,7 +67,9 @@ pub fn Response.single(r: Response, name: str) -> str fails { NotHttp } {
 /// than GitHub writes is an error, because it could hide a page.
 pub fn next_page(r: Response) -> str fails { NotHttp } {
     let link = r.single("link")?
+    if link == "" && has_header(r, "link") { fail NotHttp {} }
     let next: str = ""
+    let has_last = false
     let at: u64 = 0
     while at < link.len() {
         let end = link.find_from(">; rel=\"", at) ?? fail NotHttp {}
@@ -80,7 +82,8 @@ pub fn next_page(r: Response) -> str fails { NotHttp } {
                 next = address[1..].clone()
                 if next == "" { fail NotHttp {} }
             }
-            "prev" | "first" | "last" => {}
+            "last" => { has_last = true }
+            "prev" | "first" => {}
             _ => fail NotHttp {}
         }
         at = quote + 1
@@ -88,5 +91,12 @@ pub fn next_page(r: Response) -> str fails { NotHttp } {
         if !link[at..].starts_with(", ") || at + 2 == link.len() { fail NotHttp {} }
         at += 2
     }
+    // GitHub only names the last page on the pages in front of it.
+    if has_last && next == "" { fail NotHttp {} }
     next
+}
+
+priv fn has_header(r: Response, name: str) -> bool {
+    for header in r.headers { if header.0 == name { return true } }
+    false
 }

@@ -36,7 +36,7 @@ test "a page that cannot be found out is an error" {
     let next = "<https://api.github.com/x?after=1>; rel=\"next\""
     let bad = [
         "Link: <https://api.github.com/x?after=1>; rel=next", "Link: <https://api.github.com/x?after=1>; REL=\"next\"",
-        "Link: <https://api.github.com/x>; rel=\"prev\"\r\nLink: $next", "Link: $next, $next", "Link: $next,", "Link: $next, ", "Link: garbage",
+        "Link: <https://api.github.com/x>; rel=\"prev\"\r\nLink: $next", "Link: $next, $next", "Link: $next,", "Link: $next, ", "Link: garbage", "Link:", "Link: ", "Link: <https://api.github.com/x?after=1>; rel=\"last\"",
         "Link: https://api.github.com/x>; rel=\"next\"", "Link: <https://api.github.com/x>y>; rel=\"next\"", "Link: <https://api.github.com/x\"y>; rel=\"next\"",
         "Link: <>; rel=\"next\"", "Link: <https://api.github.com/x>; rel=\"next prev\"", "Link: <a>; title=\"b\", $next",
     ]
@@ -67,7 +67,7 @@ test "interim answers are skipped and damaged ones refused" {
     let early = parse_response("HTTP/2 103 \r\nlink: <a>\r\n\r\nHTTP/2 200 \r\nETag: \"x: y\"\r\n\r\nbody\r\n\r\nmore")?
     assert early.status == 200 && early.header("etag") == "\"x: y\"" && early.header("link") == "" && early.body == "body\r\n\r\nmore"
     for text in ["", "HTTP/2 200", "[]\r\n\r\n", "HTTP/2 \r\n\r\n", "HTTP/2 2000\r\n\r\n", "HTTP/2 200 \r\nno colon\r\n\r\n", "HTTP/2 200 \r\nLink : a\r\n\r\n", "HTTP/2 200 \r\nLink:\r\n <a:b>\r\n\r\n", "HTTP/2 200 \r\n: a\r\n\r\n",
-        "HTTP/2 200 \r\nLink\t: a\r\n\r\n", "HTTP/2 200 \r\nx: a\nLink: b\r\n\r\n", "HTTP/2 200 \r\nx: a\rLink: b\r\n\r\n", "HTTP/2 200 \r\nlink\u{b}: b\r\n\r\n", "HTTP/2 200 \r\nlink\u{a0}: b\r\n\r\n", "HTTP/2 100 \r\n\r\n"] {
+        "HTTP/2 200 \r\nLink\t: a\r\n\r\n", "HTTP/2 200 \nLink: b\r\n\r\n", "HTTP/2 200 \rLink: b\r\n\r\n", "HTTP/2 200 \r\nx: a\nLink: b\r\n\r\n", "HTTP/2 200 \r\nx: a\rLink: b\r\n\r\n", "HTTP/2 200 \r\nlink\u{b}: b\r\n\r\n", "HTTP/2 200 \r\nlink\u{a0}: b\r\n\r\n", "HTTP/2 100 \r\n\r\n"] {
         assert (try parse_response(text)).is_err()
     }
 }
