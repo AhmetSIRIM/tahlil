@@ -40,16 +40,38 @@ pub fn parse_response(text: str) -> Response fails { NotHttp } {
     }
 }
 
-/// The address of the next page in a `Link` header, or an empty text on the last page.
-pub fn next_page(link: str) -> str {
-    for part in link.split(",") {
-        let pieces = part.split(";")
-        let address = pieces[0].trim()
-        for i in 1..pieces.len() {
-            if pieces[i].trim() == "rel=\"next\"" && address.starts_with("<") && address.ends_with(">") {
-                return address[1..address.len() - 1].clone()
+/// The value of a header that must not come twice, or an empty text.
+pub fn Response.single(r: Response, name: str) -> str fails { NotHttp } {
+    let count: u64 = 0
+    for header in r.headers { if header.0 == name { count += 1 } }
+    if count > 1 { fail NotHttp {} }
+    r.header(name)
+}
+
+/// The address of the next page in the `Link` header, or an empty text on the last page. A header in another form
+/// than GitHub writes is an error, because it could hide a page.
+pub fn next_page(r: Response) -> str fails { NotHttp } {
+    let link = r.single("link")?
+    let next: str = ""
+    let at: u64 = 0
+    while at < link.len() {
+        let end = link.find_from(">; rel=\"", at) ?? fail NotHttp {}
+        let quote = link.find_from("\"", end + 8) ?? fail NotHttp {}
+        let address = link[at..end]
+        if !address.starts_with("<") || address.contains(">") || address.contains("\"") { fail NotHttp {} }
+        match link[end + 8..quote].clone() {
+            "next" => {
+                if next != "" { fail NotHttp {} }
+                next = address[1..].clone()
+                if next == "" { fail NotHttp {} }
             }
+            "prev" | "first" | "last" => {}
+            _ => fail NotHttp {}
         }
+        at = quote + 1
+        if at == link.len() { break }
+        if !link[at..].starts_with(", ") || at + 2 == link.len() { fail NotHttp {} }
+        at += 2
     }
-    ""
+    next
 }

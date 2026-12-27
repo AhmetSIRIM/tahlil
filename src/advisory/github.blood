@@ -30,7 +30,7 @@ pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
             _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped" }
         }
         try { parse_response(output.stdout)? } catch {
-            NotHttp { .. } => fail tahlil.Failure { message: "the answer of GitHub cannot be read" }
+            NotHttp { .. } => fail unreadable()
         }
     }
 }
@@ -109,7 +109,7 @@ pub fn fetch_advisories(repository: str) -> Vec<Advisory> needs { GitHub } fails
         let response = GitHub.get(url)?
         if response.status == 301 || response.status == 302 || response.status == 307 || response.status == 308 {
             // A repository that was renamed or moved.
-            url = response.header("location")
+            url = try { response.single("location")? } catch { NotHttp { .. } => fail unreadable() }
             continue
         }
         if response.status != 200 { fail refused(repository, response) }
@@ -117,11 +117,13 @@ pub fn fetch_advisories(repository: str) -> Vec<Advisory> needs { GitHub } fails
             NotAdvisories { message } => fail tahlil.Failure { message: "cannot read the advisories of $repository: $message" }
         }
         out.append_move(move found)
-        url = next_page(response.header("link"))
+        url = try { next_page(response)? } catch { NotHttp { .. } => fail unreadable() }
         if url == "" { return out }
     }
     fail tahlil.Failure { message: "GitHub sends the advisories of $repository in too many parts" }
 }
+
+priv fn unreadable() -> tahlil.Failure { tahlil.Failure { message: "the answer of GitHub cannot be read" } }
 
 priv fn refused(repository: str, response: Response) -> tahlil.Failure {
     let used_up = response.header("x-ratelimit-remaining") == "0" || response.header("retry-after") != ""

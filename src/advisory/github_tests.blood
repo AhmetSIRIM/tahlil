@@ -32,6 +32,18 @@ test "all pages are read, also behind a redirect" {
     ]) == "GHSA-aaaa-aaaa-1111 GHSA-aaaa-aaaa-2222"
 }
 
+test "a page that cannot be found out is an error" {
+    let next = "<https://api.github.com/x?after=1>; rel=\"next\""
+    let bad = [
+        "Link: <https://api.github.com/x?after=1>; rel=next", "Link: <https://api.github.com/x?after=1>; REL=\"next\"",
+        "Link: <https://api.github.com/x>; rel=\"prev\"\r\nLink: $next", "Link: $next, $next", "Link: $next,", "Link: garbage",
+        "Link: <>; rel=\"next\"", "Link: <https://api.github.com/x>; rel=\"next prev\"", "Link: <a>; title=\"b\", $next",
+    ]
+    for head in bad { assert fetched([(FIRST, "HTTP/2 200 \r\n$head\r\n\r\n[]")]) == "the answer of GitHub cannot be read" }
+    let odd = "https://api.github.com/x?after=1,2;3"
+    assert fetched([(FIRST, "HTTP/2 200 \r\nLink: <$odd>; rel=\"next\"\r\n\r\n[]"), (odd, "HTTP/2 200 \r\n\r\n${page("3333")}")]) == "GHSA-aaaa-aaaa-3333"
+}
+
 test "a missing page is an error and not a shorter list" {
     let link = "Link: <https://api.github.com/x?after=2>; rel=\"next\""
     assert fetched([(FIRST, "HTTP/2 200 \r\n$link\r\n\r\n${page("1111")}")]) == "nobody expected https://api.github.com/x?after=2"
