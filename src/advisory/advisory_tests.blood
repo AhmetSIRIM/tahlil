@@ -48,8 +48,16 @@ test "a dash between two versions is not a pre-release" {
         assert matched(range, version) is .Unclear
     }
     assert matched("<= 1.0.0-rc.10", "1.0.0-rc.2") is .Inside && matched("<= 1.0.0-rc2", "1.0.0-rc2") is .Inside
+    assert matched(">= 1.0.0-alpha.1, < 1.0.0", "1.0.0") is .Outside && matched("${"< 1.0.0, ".repeat(1000)}< 1.0.0", "1.0.0") is .Unclear
+    // The pre-releases may have the vulnerability as well.
+    assert matched(">= 1.0.0, < 1.2.0", "1.0.0-rc.1") is .Unclear && matched(">= 1.0.0, < 1.2.0", "0.9.9-rc.1") is .Outside
     for suffix in ["alpha", "beta.2", "rc1", "pre", "dev.3"] { assert matched("<= 0.0.22-$suffix", "0.0.22") is .Outside }
     assert matched("< 1.0.0-rc.2", "1.0.0-rc.1") is .Inside && matched("< 1.0.0-rc.2", "1.0.0") is .Outside
+}
+
+test "the end of a range is the first version without the vulnerability" {
+    assert end_of_range("< 1.7.2") == "1.7.2" && end_of_range(">= 1.0.0, < v2.0.0") == "2.0.0"
+    for range in ["<= 1.7.2", "= 1.7.2", "< 1.0.0, < 2.0.0", ">= 3.0.0, < 2.0.0", "", "all"] { assert end_of_range(range) == "" }
 }
 
 test "a range that cannot be read is never outside" {

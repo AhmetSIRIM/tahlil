@@ -9,6 +9,8 @@ pub enum Match {
     Unclear
 }
 
+priv const MAX_RANGE_LEN: u64 = 1000
+
 @derive(Copy)
 priv enum Comparison { Less, LessEqual, Equal, Greater, GreaterEqual }
 
@@ -18,15 +20,13 @@ priv enum Comparison { Less, LessEqual, Equal, Greater, GreaterEqual }
 /// Only one limit, or a lower and an upper one, has a sure meaning. In a longer list, people use the comma for "and"
 /// as well as for "or", so such a list only counts if both give the same answer.
 pub fn match_range(range: str, version: semver.Version) -> Match {
-    let limits: Vec<Limit> = []
-    for part in range.split(",") {
-        let .Some(limit) = parse_limit(part.trim()) else { return .Unclear }
-        limits.push(limit)
-    }
+    let .Some(limits) = parse_limits(range) else { return .Unclear }
     for limit in limits { if is_puzzling(version, limit.version) { return .Unclear } }
     let held: u64 = 0
     for limit in limits { if limit.holds_for(version) { held += 1 } }
     if held == limits.len() { return .Inside }
+    // People write `>= 1.0.0` also if the pre-releases of 1.0.0 have the vulnerability.
+    for limit in limits { if limit.is_lower() && is_just_before(version, limit.version) { return .Unclear } }
     if limits.len() == 1 || is_span(limits) { return .Outside }
     if limits.len() == 2 && has_both_ends(limits) { return .Unclear }
     if limits.len() == 2 && is_between(version, limits[0].version, limits[1].version) { return .Unclear }
@@ -59,6 +59,39 @@ priv fn has_glued_number(text: str) -> bool {
         if is_digit && text.byte(i - 1) != '.' && (text.byte(i - 1) < '0' || text.byte(i - 1) > '9') { return true }
     }
     false
+}
+
+/// The version that a range such as `>= 1.0.0, < 1.7.2` ends in front of, or an empty text. It is the first one
+/// without the vulnerability, also if the advisory names no fixed version.
+pub fn end_of_range(range: str) -> str {
+    let .Some(limits) = parse_limits(range) else { return "" }
+    if limits.len() != 1 && !is_span(limits) { return "" }
+    for limit in limits { if limit.comparison is .Less { return "${limit.version}" } }
+    ""
+}
+
+/// Whether a version is a pre-release of exactly the other one.
+priv fn is_just_before(version: semver.Version, release: semver.Version) -> bool {
+    pre_release_of(version) != "" && pre_release_of(release) == ""
+        && version.major == release.major && version.minor == release.minor && version.patch == release.patch
+}
+
+/// Whether a version lies behind all of a range, so that it can be the one with the fix.
+pub fn is_behind(range: str, version: semver.Version) -> bool {
+    let .Some(limits) = parse_limits(range) else { return false }
+    for limit in limits { if version.cmp_precedence(limit.version) is .Less { return false } }
+    match_range(range, version) is .Outside
+}
+
+/// The limits of a range, or `.None` if one cannot be read or the text is longer than any real range.
+priv fn parse_limits(range: str) -> Option<Vec<Limit>> {
+    if range.len() > MAX_RANGE_LEN { return .None }
+    let out: Vec<Limit> = []
+    for part in range.split(",") {
+        let .Some(limit) = parse_limit(part.trim()) else { return .None }
+        out.push(limit)
+    }
+    .Some(out)
 }
 
 priv struct Limit {
