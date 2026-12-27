@@ -41,37 +41,40 @@ test "the report names each vulnerability, the worst first" {
             Small
           More info: https://github.com/anomalyco/blood/security/advisories/GHSA-aaaa-aaaa-1111
           Found in:  Blood 0.0.22
-          Fixed in:  Blood 0.0.23
+          Fixed in:  0.0.23
 
-        Blood 0.0.22 has 2 known vulnerabilities.
+        Found 2 known vulnerabilities.
+        Checked Blood 0.0.22. There is no package.lock, so no packages were checked.
         """)
 }
 
 test "a clean result never says that the project is safe" {
     let (report, status) = ran(["--blood-version", "0.0.25", "/p"], 200, LINES)
     assert status == 0
-    assert report.starts_with("No known vulnerabilities found in Blood 0.0.25.\n")
+    assert report.starts_with("No known vulnerabilities found.\nChecked Blood 0.0.25.")
     assert report.contains("This does not mean that the project is safe.")
 }
 
-test "an advisory that cannot be compared is not a clean result" {
+test "an advisory that cannot be compared is said, but does not stop a build" {
     let (report, status) = ran(["/p"], 200, LINES.replace("<= 0.0.22", "old ones").replace("<= 0.0.24", "<= 0.0.1"))
-    assert status == 3
-    assert report.contains("tahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability.\n")
-    let (both, _) = ran(["/p"], 200, LINES.replace("<= 0.0.22", "old ones"))
-    assert both.contains("Blood 0.0.22 has 1 known vulnerability.\ntahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability more.\n")
+    assert status == 0
+    assert report.starts_with("tahlil cannot tell whether this advisory holds:\n\nGHSA-aaaa-aaaa-1111 (low)\n")
+    assert report.contains("  Maybe in:  Blood 0.0.22. The advisory does not say clearly which versions it is about.\n")
+    assert report.contains("No known vulnerabilities found, but tahlil cannot tell about 1 advisory: 1 without clear versions.\n")
+    let (both, stops) = ran(["/p"], 200, LINES.replace("<= 0.0.22", "old ones"))
+    assert stops == 3 && both.contains("Found 1 known vulnerability, but tahlil cannot tell about 1 advisory: 1 without clear versions.\n")
 }
 
 test "an advisory without versions is not a clean result" {
     let (report, status) = ran(["/p"], 200, "[{\"ghsa_id\":\"GHSA-aaaa-aaaa-1111\",\"state\":\"published\",\"summary\":\"s\"}]")
-    assert status == 3
-    assert report.contains("tahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability.\n")
+    assert status == 0
+    assert report.contains("but tahlil cannot tell about 1 advisory: 1 without clear versions.\n")
 }
 
 test "advisories that do not count are mentioned" {
     let (report, status) = ran(["/p"], 200, LINES.replace("published", "closed"))
     assert status == 0
-    assert report.starts_with("No known vulnerabilities found in Blood 0.0.22.\nNot counted: 2 advisories that are withdrawn, closed or not published yet.\n")
+    assert report.contains("Not counted: 2 advisories that are withdrawn, closed or not published yet.\n")
 }
 
 test "without an answer there is no result" {

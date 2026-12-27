@@ -2,17 +2,14 @@ namespace tahlil
 
 pub const VERSION: str = "0.1.0"
 
-/// The repository that publishes the advisories about Blood itself.
-const BLOOD_REPOSITORY: str = "anomalyco/blood"
-
 /// The exit status if something was found, as in govulncheck. 1 is an error and 2 a wrong command line.
 const FOUND: u8 = 3
 
 priv const USAGE: str = """
     Usage: tahlil [options] [folder]
 
-    Looks for known vulnerabilities in the Blood version that a project uses. Without a folder, it
-    looks at the project in the current one.
+    Looks for known vulnerabilities in the Blood version and the packages that a project uses.
+    Without a folder, it looks at the project in the current one.
 
       --blood-version <version>  The version to check, instead of the one that the project pins.
       -h, --help                 Print this help.
@@ -20,8 +17,8 @@ priv const USAGE: str = """
 
     tahlil asks GitHub with curl. GH_TOKEN or GITHUB_TOKEN raises the limit for requests.
 
-    Status 0: nothing was found. 1: tahlil could not do its work. 2: the command line is wrong.
-    3: there is a known vulnerability, or an advisory that tahlil cannot compare.
+    Status 0: no known vulnerability was found. 1: tahlil could not do its work. 2: the command line
+    is wrong. 3: there is a known vulnerability.
 
     """
 
@@ -33,7 +30,7 @@ pub fn main() -> u8 {
             status
         } catch {
             Failure { message, status } => {
-                std.sys.Stdio.eprintln("tahlil: ${printable(message)}")
+                std.sys.Stdio.eprintln("tahlil: ${std.text.join([printable(line) for line in message.lines()], "\n        ")}")
                 status
             }
             std.sys.IoError { path, kind } => {
@@ -87,9 +84,21 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, tahlil.advisory.GitHub }
     let root = tahlil.project.find_root(input.folder)?
     let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
     let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
-    let listing = tahlil.advisory.fetch_advisories(BLOOD_REPOSITORY)?
-    let findings = find(listing.advisories, parsed)
-    (write_report(version, findings, listing.left_out), if findings.is_empty() { 0 } else { FOUND })
+    let packages = tahlil.project.locked_packages(root)?
+    let (others, elsewhere) = components_of(packages ?? [])
+    let components: Vec<Component> = [Component { label: "Blood $version", repository: tahlil.project.BLOOD_REPOSITORY, version: .Some(parsed) }]
+    components.append_move(move others)
+    let outcome = check(components)
+    if outcome.findings.is_empty() && !outcome.failures.is_empty() { fail Failure { message: std.text.join(outcome.failures, "\n") } }
+    let scope = Scope { blood_version: version, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
+    (write_report(scope, outcome), status_of(outcome))
+}
+
+/// An incomplete answer is an error, even if it already holds a vulnerability.
+priv fn status_of(outcome: Outcome) -> u8 {
+    if !outcome.failures.is_empty() { return 1 }
+    for f in outcome.findings { if f.is_sure() { return FOUND } }
+    0
 }
 
 priv fn pinned_version(root: tahlil.project.Root) -> str fails { Failure } {
