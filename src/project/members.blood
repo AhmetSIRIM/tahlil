@@ -1,5 +1,9 @@
 namespace tahlil.project
 
+/// What the file system said about the folders of a workspace. The same folder is asked for with each member, so without
+/// this, a project could make tahlil very slow.
+struct Identities { by_path: Map<str, Option<std.sys.FileId>> }
+
 /// Which folders a member of a workspace names, relative to its base.
 @derive(Copy)
 priv enum Reach { Itself, Children, Descendants }
@@ -8,35 +12,45 @@ priv enum Reach { Itself, Children, Descendants }
 /// Blood, a member is a folder, `<folder>/*`, `<folder>/**` or `**`. A `*` anywhere else is a plain character, and
 /// wildcards leave hidden folders out.
 pub fn is_member(top: str, members: Vec<str>, folder: str) -> bool needs { std.sys.Fs } {
-    if !is_usable(folder) { return false }
-    let path = steps(folder)
-    for member in members {
-        let len = base_len(member, path)
-        if len is .Some(n) && is_same_folder(top, base_of(member), [path[i].clone() for i in 0..n]) { return true }
-    }
-    false
+    let known = Identities { by_path: Map.new<str, Option<std.sys.FileId>>() }
+    is_usable(folder) && includes(top, members, folder, mut known)
 }
 
-/// The same question, answered only by the names. Blood reads `default` in this way.
-pub fn is_named(members: Vec<str>, folder: str) -> bool {
-    if !is_usable(folder) { return false }
+/// The same question, with a yes for folders that Blood refuses because of their names.
+fn includes(top: str, members: Vec<str>, folder: str, mut known: Identities) -> bool needs { std.sys.Fs } {
     let path = steps(folder)
+    if is_blood_folder(path) { return false }
+    let others: Vec<Vec<str>> = []
     for member in members {
         if base_len(member, path) is .Some(n) {
             let base = base_of(member)
-            let same = true
-            for i in 0..n { if base[i] != path[i] { same = false } }
-            if same { return true }
+            if starts_with(path, base) { return true }
+            others.push(base)
         }
     }
+    // Names cost less than questions to the file system, so these come last.
+    for base in others { if is_same_folder(top, base, [path[i].clone() for i in 0..base.len()], mut known) { return true } }
     false
+}
+
+/// Whether a folder is a member by its name alone. Blood reads `default` in this way.
+pub fn is_named(members: Vec<str>, folder: str) -> bool {
+    if !is_usable(folder) { return false }
+    let path = steps(folder)
+    for member in members { if base_len(member, path) is .Some && starts_with(path, base_of(member)) { return true } }
+    false
+}
+
+priv fn starts_with(path: Vec<str>, base: Vec<str>) -> bool {
+    for i in 0..base.len() { if base[i] != path[i] { return false } }
+    true
 }
 
 /// Whether a member can be this folder or lie below it. Keeps a search out of all other folders. When in doubt about
 /// two spellings of a name, the answer is yes.
 pub fn leads_to_member(members: Vec<str>, folder: str) -> bool {
-    if !is_usable(folder) { return false }
     let path = steps(folder)
+    if is_blood_folder(path) { return false }
     for member in members {
         if !is_usable(member) { continue }
         let base = base_of(member)
@@ -51,11 +65,54 @@ pub fn leads_to_member(members: Vec<str>, folder: str) -> bool {
     false
 }
 
-/// Whether a file system could take two names for the same one.
-priv fn is_like(a: str, b: str) -> bool {
-    if !is_ascii(a) || !is_ascii(b) { return true }
-    std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b)
+/// For each link in a folder of the workspace, whether it stands where one of these members or a step on the way to it
+/// would be.
+fn links_on_way(top: str, members: Vec<str>, folder: str, links: Vec<str>, mut known: Identities) -> Vec<bool> needs { std.sys.Fs } {
+    let path = steps(folder)
+    let at = std.path.join(top, folder)
+    let found = [false for _ in links]
+    if links.is_empty() { return found }
+    let wanted = Map.new<str, bool>()
+    for member in members {
+        let base = base_of(member)
+        let shared = std.num.min(path.len(), base.len())
+        if !is_same_folder(top, [base[i].clone() for i in 0..shared], [path[i].clone() for i in 0..shared], mut known) { continue }
+        if path.len() >= base.len() {
+            let includes_all = match reach_of(member) { .Itself => false, .Children => path.len() == base.len(), .Descendants => true }
+            if includes_all && !has_hidden(path, base.len()) { for i in 0..links.len() { if !links[i].starts_with(".") { found[i] = true } } }
+            continue
+        }
+        wanted.insert(base[path.len()].clone(), true)
+    }
+    // A project can have many links and members, so the file system is asked once for each and not for each pair.
+    let ids: Option<Vec<Option<std.sys.FileId>>> = .None
+    let folded_links = [folded(link) for link in links]
+    for name in wanted.keys() {
+        let is_unsure = false
+        let folded_name = folded(name)
+        for i in 0..links.len() { if links[i] == name { found[i] = true } else if is_like_folded(folded_links[i], folded_name) { is_unsure = true } }
+        if !is_unsure { continue }
+        // The file system can take another spelling for the same name.
+        if own_identity(std.path.join(at, name)) is .Some(own) {
+            if ids is .None { ids = .Some([own_identity(std.path.join(at, link)) for link in links]) }
+            if ids is .Some(all) { for i in 0..links.len() { if all[i] == .Some(own) { found[i] = true } } }
+        }
+    }
+    found
 }
+
+/// The identity of what has this name, and not of what a link there leads to.
+priv fn own_identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.file_id() } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether a file system could take two names for the same one.
+priv fn is_like(a: str, b: str) -> bool { is_like_folded(folded(a), folded(b)) }
+
+priv fn is_like_folded(a: Option<str>, b: Option<str>) -> bool { a is .None || b is .None || a == b }
+
+/// The name without letter case, or `.None` if it is not ASCII and only the file system can compare it.
+priv fn folded(name: str) -> Option<str> { if is_ascii(name) { .Some(std.text.ascii_lower_str(name)) } else { .None } }
 
 priv fn is_ascii(text: str) -> bool {
     for i in 0..text.len() { if text.byte(i) > 0x7f { return false } }
@@ -88,21 +145,25 @@ priv fn base_of(member: str) -> Vec<str> {
     }
 }
 
-/// Blood ignores members that lead out of the workspace or into its own `.blood` folder.
+/// Whether Blood takes this path for a member. It refuses those that lead out of the workspace or into its own `.blood`
+/// folder, and those that are not the same on every system.
 fn is_usable(path: str) -> bool {
     if path.contains("\0") || path.contains("\\") || path.contains("//") || path.starts_with("/") { return false }
     if path.len() > 1 && path.byte(1) == ':' && is_letter(path.byte(0)) { return false }
     for step in path.split("/") { if step == ".." { return false } }
-    let first = steps(path)
-    if first.is_empty() { return true }
+    !is_blood_folder(steps(path))
+}
+
+priv fn is_blood_folder(first: Vec<str>) -> bool {
+    if first.is_empty() { return false }
     let end = first[0].len()
     while end > 0 && (first[0].byte(end - 1) == '.' || first[0].byte(end - 1) == ' ') { end -= 1 }
-    std.text.ascii_lower_str(first[0][..end].clone()) != ".blood"
+    std.text.ascii_lower_str(first[0][..end].clone()) == ".blood"
 }
 
 priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
-priv fn steps(path: str) -> Vec<str> { [s.clone() for s in path.split("/") if s != "" && s != "."] }
+fn steps(path: str) -> Vec<str> { [s.clone() for s in path.split("/") if s != "" && s != "."] }
 
 priv fn has_hidden(path: Vec<str>, from: u64) -> bool {
     for i in from..path.len() { if path[i].starts_with(".") { return true } }
@@ -110,21 +171,31 @@ priv fn has_hidden(path: Vec<str>, from: u64) -> bool {
 }
 
 /// Compares two folders by name, and then by identity: a file system can treat `App` and `app` as the same.
-priv fn is_same_folder(top: str, a: Vec<str>, b: Vec<str>) -> bool needs { std.sys.Fs } {
+priv fn is_same_folder(top: str, a: Vec<str>, b: Vec<str>, mut known: Identities) -> bool needs { std.sys.Fs } {
     if a == b { return true }
-    let first = identity(top, a)
-    first is .Some && first == identity(top, b)
+    for i in 0..a.len() { if !is_like(a[i], b[i]) { return false } }
+    let first = identity(top, a, mut known)
+    first is .Some && first == identity(top, b, mut known)
 }
 
 /// The identity of a folder, or `.None` if it is missing or reached through a link.
-priv fn identity(top: str, path: Vec<str>) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+fn identity(top: str, path: Vec<str>, mut known: Identities) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    let key = std.text.join(path, "/")
+    if (try known.by_path.get(key)) is .Ok(id) { return id }
     let at = top.clone()
     let id: Option<std.sys.FileId> = .None
     for step in path {
         at = std.path.join(at, step)
-        let stat = try { std.sys.Fs.stat(at)? } catch { std.sys.IoError { .. } => return .None }
-        if !(stat.kind is .Dir) { return .None }
+        let stat = try { std.sys.Fs.stat(at)? } catch { std.sys.IoError { .. } => {
+            known.by_path.insert(key, .None)
+            return .None
+        } }
+        if !(stat.kind is .Dir) {
+            known.by_path.insert(key, .None)
+            return .None
+        }
         id = stat.file_id()
     }
+    known.by_path.insert(key, id)
     id
 }

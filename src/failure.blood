@@ -7,6 +7,8 @@ pub struct Failure {
     pub status: u8 = 1
     /// Whether the next question to GitHub would most likely fail as well.
     pub is_general: bool = false
+    /// Whether each line of the message is a failure of its own. Any other line break is foreign.
+    pub is_list: bool = false
 }
 
 /// A command line that makes no sense.

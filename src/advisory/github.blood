@@ -35,7 +35,7 @@ pub layer GitHub.Curl(program: Option<tahlil.Program>): GitHub needs { std.sys.E
             .Code(0) => {}
             .Code(63) => fail tahlil.Failure { message: "the answer of GitHub is too large" }
             .Code(code) => {
-                let said = output.stderr.trim()
+                let said = output.stderr.trim().replace("\n", " ")
                 fail tahlil.Failure { message: "cannot reach GitHub: ${if said == "" { "curl ended with status $code" } else { said }}", is_general: true }
             }
             _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped", is_general: true }

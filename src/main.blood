@@ -41,8 +41,9 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out(report)?
             status
         } catch {
-            Failure { message, status } => {
-                std.sys.Stdio.eprintln("tahlil: ${std.text.join([printable(line) for line in message.lines()], "\n        ")}")
+            Failure { message, status, is_list, .. } => {
+                let lines: Vec<str> = if is_list { [printable(line) for line in message.lines()] } else { [printable(message)] }
+                std.sys.Stdio.eprintln("tahlil: ${std.text.join(lines, "\n        ")}")
                 status
             }
             std.sys.IoError { path, kind } => {
@@ -133,7 +134,7 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     let outcome = check(components)
     if outcome.answers == 0 && exceptions.expired.is_empty() {
         if blood.missing != "" { outcome.failures.push(blood.missing.clone()) }
-        fail Failure { message: std.text.join(outcome.failures, "\n") }
+        fail Failure { message: std.text.join([printable(failure) for failure in outcome.failures], "\n"), is_list: true }
     }
     let scope = Scope { blood, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
     (if input.json { write_json(scope, outcome, exceptions) } else { write_report(scope, outcome, exceptions) }, status_of(scope, outcome, exceptions))

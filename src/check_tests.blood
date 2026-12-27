@@ -517,11 +517,15 @@ test "the members of a workspace need a lock as well" {
 }
 
 test "a member that is not there is an error" {
-    for (member, expected) in [("a", 0u8), ("gone/*", 0u8), ("gone", 1u8), ("empty", 1u8), ("../a", 1u8), ("/w/a", 1u8)] {
+    for (member, expected) in [("a", 0u8), ("gone/*", 0u8), ("gone", 1u8), ("empty", 1u8), ("../a", 1u8), ("/w/a", 1u8), ("../a/*", 1u8)] {
         provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
             put_all([("/w/workspace.blood", "Workspace { members: [\"$member\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/a/package.blood", "Package { name: \"a\" }"), ("/w/empty/x", "")])?
             let status = try { run(["/w"])?.1 } catch { Failure { status, .. } => status }
             assert status == expected
+            // The member that is there does not hide the other one.
+            std.sys.write_text("/w/workspace.blood", "Workspace { members: [\"a\", \"$member\"], toolchain: \"0.0.25\" }")?
+            let (message, same) = try { run(["/w"])? } catch { Failure { message, status, .. } => (message, status) }
+            assert same == expected && (same == 0 || message.contains("the member `$member`"))
         }
     }
 }
@@ -543,6 +547,64 @@ test "a member behind a link is refused as in Blood" {
         std.sys.Fs.symlink("/x", "/w/pkg/link")?
         let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
         assert message.starts_with("/w/pkg/link: this is a link")
+        // What is behind the link makes no difference for a named member.
+        for target in ["/x", "/x/package.blood", "/missing", "link"] {
+            std.sys.Fs.remove("/w/pkg/link")?
+            std.sys.Fs.symlink(target, "/w/pkg/link")?
+            for member in ["pkg/link", "pkg/link/gone"] {
+                put_all([("/w/workspace.blood", "Workspace { members: [\"$member\"], toolchain: \"0.0.25\" }")])?
+                let same = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+                assert same == message
+            }
+        }
+        // A wildcard passes over a link that leads to nothing, but not over one that tahlil cannot follow.
+        put_all([("/w/workspace.blood", "Workspace { members: [\"pkg/*\"], toolchain: \"0.0.25\" }")])?
+        let endless = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert endless == message
+        std.sys.Fs.remove("/w/pkg/link")?
+        std.sys.Fs.symlink("/missing", "/w/pkg/link")?
+        run(["/w"])?
+        // A name like a Windows drive makes no difference.
+        std.sys.Fs.symlink("/x", "/w/c:")?
+        put_all([("/w/workspace.blood", "Workspace { members: [\"./c:\"], toolchain: \"0.0.25\" }")])?
+        let drive = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert drive.starts_with("/w/c:: this is a link")
+        // Links beside the members do not matter, whatever their names are.
+        put_all([("/w/workspace.blood", "Workspace { members: [\"app\", \"é/b\"], toolchain: \"0.0.25\" }"), ("/w/app/package.blood", "Package { name: \"app\" }"), ("/w/é/b/package.blood", "Package { name: \"b\" }")])?
+        for beside in ["/w/ü", "/w/App", "/w/é/ü", "/w/app/b"] { std.sys.Fs.symlink("/x", beside)? }
+        let _ = run(["/w"])?
+        // Nor do they beside or below a wildcard.
+        std.sys.Fs.symlink("loop", "/w/loop")?
+        std.sys.Fs.symlink("/w/loop", "/w/ß")?
+        put_all([("/w/workspace.blood", "Workspace { members: [\"é/*\", \"app\"], toolchain: \"0.0.25\" }")])?
+        std.sys.Fs.remove("/w/é/ü")?
+        std.sys.Fs.symlink("/x/file", "/w/é/ü")?
+        let _ = run(["/w"])?
+        // A wildcard passes over hidden names.
+        std.sys.Fs.symlink("/x", "/w/é/.hidden")?
+        let _ = run(["/w"])?
+        // The base of a wildcard may lead to nothing.
+        put_all([("/w/workspace.blood", "Workspace { members: [\"away/*\", \"app\"], toolchain: \"0.0.25\" }")])?
+        std.sys.Fs.symlink("/missing", "/w/away")?
+        let _ = run(["/w"])?
+        // Only the first link on the way counts, because the next ones are behind it.
+        put_all([("/w/workspace.blood", "Workspace { members: [\"p/l/x\", \"q/r/a\"], toolchain: \"0.0.25\" }"), ("/w/q/r/a/package.blood", "Package { name: \"a\" }"), ("/w/p/x", "")])?
+        std.sys.Fs.symlink("../q/r", "/w/p/l")?
+        std.sys.Fs.symlink("/missing", "/w/q/r/x")?
+        let first = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert first.starts_with("/w/p/l: this is a link")
+    }
+}
+
+test "a package in a folder that Blood refuses is not left out" {
+    for (member, folder) in [("**", "c:"), ("./c:/*", "c:/a"), ("./c:", "c:")] {
+        provide { std.sys.MemFs, Day, NoBlood, Repositories([NONE], []) } {
+            put_all([("/w/workspace.blood", "Workspace { members: [\"a\", \"$member\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/w/$folder/package.blood", "Package { name: \"b\" }")])?
+            let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+            assert message == "/w/$folder: Blood refuses a package in a folder with this name"
+            std.sys.Fs.remove("/w/$folder/package.blood")?
+            if member != "./c:" { let _ = run(["/w"])? }
+        }
     }
 }
 
@@ -553,6 +615,14 @@ test "a workspace cannot ask for an endless search" {
         for i in 0..120 { std.sys.Fs.make_dir_all("/w/d$i")? }
         let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
         assert message == "/w/workspace.blood: too many folders"
+        // Links cost less, and count apart.
+        std.sys.Fs.remove_tree("/w")?
+        put_all([("/w/workspace.blood", "Workspace { members: [$many\"**\"], toolchain: \"0.0.25\" }"), ("/w/f", "")])?
+        for i in 0..120 { std.sys.Fs.symlink("f", "/w/l$i")? }
+        let _ = run(["/w"])?
+        for i in 120..1_001 { std.sys.Fs.symlink("f", "/w/l$i")? }
+        let same = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert same == message
     }
 }
 

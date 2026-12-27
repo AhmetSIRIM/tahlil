@@ -343,3 +343,37 @@ func TestNoProgramWithinTheLimitIsStarted(t *testing.T) {
 		t.Errorf("a program was started: %s", note)
 	}
 }
+
+// A file system can take two spellings for the same name.
+func TestAMemberInAnotherSpelling(t *testing.T) {
+	c := newComputer(t)
+	c.write(filepath.Join(c.project, "workspace.blood"), `Workspace { members: ["SRC"], toolchain: "0.0.25" }`)
+	c.write(filepath.Join(c.project, "src", "package.blood"), `Package { name: "s" }`)
+	_, err := os.Stat(filepath.Join(c.project, "SRC"))
+	same := err == nil
+	if code, output := c.run(c.programs, "permissions"); (code == 0) != same {
+		t.Errorf("status %d: %s", code, output)
+	}
+	if err := os.Rename(filepath.Join(c.project, "src"), filepath.Join(c.project, "real")); err != nil {
+		t.Fatal(err)
+	}
+	c.link("real", filepath.Join(c.project, "src"))
+	if code, output := c.run(c.programs, "permissions"); code != 1 || strings.Contains(output, "is a link") != same {
+		t.Errorf("status %d: %s", code, output)
+	}
+}
+
+// Blood refuses such a package, so leaving it out would hide what it needs.
+func TestAPackageInAFolderWithABackslash(t *testing.T) {
+	for member, folder := range map[string]string{"**": `x\y`, "d/*": `d/x\y`} {
+		c := newComputer(t)
+		c.write(filepath.Join(c.project, "workspace.blood"), `Workspace { members: ["`+member+`"], toolchain: "0.0.25" }`)
+		if err := os.MkdirAll(filepath.Join(c.project, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c.write(filepath.Join(c.project, folder, "package.blood"), `Package { name: "x" }`)
+		if code, output := c.run(c.programs, "permissions"); code != 1 || !strings.Contains(output, "Blood refuses a package in a folder with this name") {
+			t.Errorf("%s: status %d: %s", member, code, output)
+		}
+	}
+}
