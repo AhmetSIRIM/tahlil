@@ -190,10 +190,11 @@ tahlil --json > report.json &&
 ```
 
 `tahlil permissions --json` lists each package with its `caps` and `allow_ffi`, and the packages of the project without
-`caps` as `unlimited`. With `--since`, each package also has `since`, with `new_caps`, `new_allow_ffi`, the older version and commit, and a `change`: `added`,
-`other_source`, `out_of_tests`, `other_version`, `other_commit` (with the same version or without any), `other_content` (only the
-hash is another one) or `none_seen`. A version is always that of the Git tag. `compared` says whether there was an older
-lock.
+`caps` as `unlimited`. A version is always that of the Git tag. `compared` says whether there was an older lock. With
+`--since`, each package also has `since`, with `new_caps`, `new_allow_ffi`, the older version and commit, and a `change`:
+`added`, `other_source`, `out_of_tests`, `other_version`, `other_commit` (with the same version or without any),
+`other_content` (no other version or commit can be seen, but the hash is another one) or `none_seen` (no difference in
+version, commit or hash that can be compared).
 
 ## What a clean result means
 

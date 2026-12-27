@@ -259,6 +259,22 @@ test "another content is seen without another version or commit" {
     assert permissions(branch.replace("rev: \"main\"", "rev: \"v1.0.0\", ref: \"refs/tags/v1.0.0\""), branch, "caps: []", true).0.contains("\"change\": \"other_version\"")
 }
 
+test "another content does not hide the version or make old permissions new" {
+    let tagged = locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Net]")
+    let other = tagged.replace("blake3:0", "blake3:1")
+    assert permissions(other, tagged, "caps: []", true).0.contains("\"new_caps\": []")
+    assert permissions(other, tagged).0.starts_with("No package in package.lock asks for new permissions.\n")
+    // The same commit, with a tag on one side only.
+    let untagged = tagged.replace("ref: \"refs/tags/v1.0.0\", ", "")
+    let more = other.replace("[.Net]", "[.Net], allow_ffi: true")
+    assert permissions(more, untagged, "caps: []", true).0.contains("\"change\": \"other_content\"")
+    assert permissions(more, untagged).0.contains("| `a` | `1.0.0` | `C code` |\n")
+    // The same tag, with a commit on one side only.
+    let no_commit = more.replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\"", "rev: \"v1.0.0\"")
+    assert permissions(no_commit, tagged, "caps: []", true).0.contains("\"change\": \"other_content\"")
+    assert permissions(no_commit, tagged).0.contains("| `a` | `1.0.0` | `C code` |\n")
+}
+
 test "a package that went from a branch to a commit has no version on either side" {
     let pinned = locked("a", "caps: [.Net]")
     let branch = pinned.replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\"", "rev: \"main\"").replace("[.Net]", "[]")
