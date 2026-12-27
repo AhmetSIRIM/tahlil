@@ -92,7 +92,7 @@ test "a package that came along with another one has its version" {
     // Another repository can have the same commit, but its tags are its own.
     let copy = "Lock { deps: [${dep("http", "https://github.com/o/r", "ref: \"refs/tags/v0.0.24\"")}${dep("tls", blood, "")}] }"
     assert looked_at(copy, [known[0].clone(), ("o/r", "[]")]).0.contains("Maybe in:  tls at commit 80dccb9. ")
-    let two = "Lock { deps: [${dep("a", blood, "ref: \"refs/tags/v0.0.24\"")}${dep("b", blood, "ref: \"refs/tags/v0.0.26\"")}${dep("tls", blood, "")}] }"
+    let two = "Lock { deps: [${dep("a", blood, "ref: \"refs/tags/v0.0.26\"")}${dep("b", blood, "ref: \"refs/tags/v0.0.24\"")}${dep("c", blood, "ref: \"refs/tags/v0.0.26\"")}${dep("tls", blood, "")}] }"
     assert looked_at(two, known).0.contains("Maybe in:  tls at commit 80dccb9. ")
 }
 
@@ -281,6 +281,8 @@ test "an advisory that is published and withdrawn at once stays open" {
         assert status == 0 && report.contains("cannot tell about 1 advisory: 1 both published and withdrawn.\n") == open
         assert report.contains("Maybe in:  a@${tag[1..]}. GitHub says that the advisory is published and also that it was withdrawn.\n") == open
     }
+    let unclear = looked_at("Lock { deps: [${dep("a", "https://github.com/o/r", "")}] }", [NONE, ("o/r", "[$text]")]).0
+    assert unclear.contains("1 both published and withdrawn.\n")
 }
 
 test "the summary names every kind of doubt" {

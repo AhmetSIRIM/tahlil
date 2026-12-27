@@ -12,7 +12,7 @@ const answer = "HTTP/2 200 \r\n\r\n[]"
 
 // runWithCurl runs tahlil with a program named curl that notes how it was started, prints the answer and ends with
 // the given status.
-func runWithCurl(t *testing.T, status string) (code int, output string, notes map[string]string) {
+func runWithCurl(t *testing.T, status, answer, token string) (code int, output string, notes map[string]string) {
 	t.Helper()
 	program, err := filepath.Abs("../../tahlil")
 	if err != nil {
@@ -27,7 +27,7 @@ func runWithCurl(t *testing.T, status string) (code int, output string, notes ma
 		t.Fatal(err)
 	}
 	command := exec.Command(program, "../..")
-	command.Env = []string{"PATH=" + folder, "NOTES=" + folder, "ANSWER=" + answer, "GH_TOKEN=secret-token"}
+	command.Env = []string{"PATH=" + folder, "NOTES=" + folder, "ANSWER=" + answer, "GH_TOKEN=" + token}
 	text, err := command.CombinedOutput()
 	if _, ended := err.(*exec.ExitError); err != nil && !ended {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func runWithCurl(t *testing.T, status string) (code int, output string, notes ma
 }
 
 func TestCurlKeepsTheTokenOutOfItsArguments(t *testing.T) {
-	code, output, notes := runWithCurl(t, "0")
+	code, output, notes := runWithCurl(t, "0", answer, "secret-token")
 	if code != 0 {
 		t.Fatalf("status %d: %s", code, output)
 	}
@@ -67,8 +67,18 @@ func TestCurlKeepsTheTokenOutOfItsArguments(t *testing.T) {
 
 func TestAnAnswerThatWasCutOffIsAnError(t *testing.T) {
 	for _, status := range []string{"18", "28", "63", "1"} {
-		if code, output, _ := runWithCurl(t, status); code != 1 {
+		if code, output, _ := runWithCurl(t, status, answer, "secret-token"); code != 1 {
 			t.Errorf("curl ends with %s, tahlil with %d: %s", status, code, output)
+		}
+	}
+}
+
+func TestATokenIsOnlySuggestedWithoutOne(t *testing.T) {
+	limited := "HTTP/2 403 \r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 1798376926\r\n\r\n{}"
+	for _, token := range []string{"", "secret-token"} {
+		code, output, _ := runWithCurl(t, "0", limited, token)
+		if code != 1 || !strings.Contains(output, "until 2026-12-27 13:09 UTC") || strings.Contains(output, "Set GITHUB_TOKEN") != (token == "") {
+			t.Errorf("token %q: status %d: %s", token, code, output)
 		}
 	}
 }
