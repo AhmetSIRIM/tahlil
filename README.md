@@ -83,6 +83,9 @@ that an advisory is not about such a package, it asks GitHub if the tag is still
 package's own manifest names another version than the tag, tahlil compares that one as well. It cannot do so for
 `0.1.0`, because Blood also writes this version for packages that name none.
 
+Some packages have no tag in the lock, because they only came along with another package of the same repository. If both
+have the same commit, tahlil takes the version from the other package.
+
 A package that is pinned to a commit has no version. It only counts as fixed if the tag of the fixed version is part of
 the history of that commit. Otherwise tahlil says that it cannot tell.
 
