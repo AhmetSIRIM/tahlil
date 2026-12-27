@@ -31,7 +31,7 @@ that Blood and the packages have published on GitHub. It does not look at the co
 
 ## Build
 
-There is no download yet. Install Blood in the version that `package.blood` names, then:
+There is no download yet, and the action below needs one. Install Blood in the version that `package.blood` names, then:
 
 ```sh
 blood pkg fetch
@@ -59,6 +59,30 @@ Like Blood, tahlil also looks for the project in the folders above. Give `--with
 project, or if the checkout can be without one: the search then ends at that folder, and tahlil starts no `curl` or
 `blood` from inside of it.
 
+In GitHub Actions, on Linux or macOS with x86_64 or arm64:
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  tahlil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: AhmetSIRIM/tahlil@v0.1.0
+```
+
+The action downloads the published tahlil and compares it with a checksum that is part of the action. If they differ,
+nothing is started. Name a commit instead of `v0.1.0` if you want that nobody can change the action. It takes two
+inputs: `folder`, which has the manifest of the project or of one member of a workspace, and `token`, which only has to
+read public data. The default is the token of the job; on another server than github.com there is none, so give one of
+github.com for more requests. Where an error says `GITHUB_TOKEN`, it means this input. If the project does not pin a
+Blood version, set up Blood outside of the checkout before this step, or the result is not complete. On your own runner,
+`bash`, `curl` and the usual small programs have to be in `/usr/bin` or `/bin`. A pull request can change
+`tahlil.exceptions` and the pinned version like any other file, so look at those lines in a review. With
+`pull_request_target`, the checkout has the files of the target branch, so what the pull request changes is not checked.
+
 | Status | Meaning |
 |--:|---|
 | 0 | No known vulnerability was found, or [all are accepted](#accepting-a-vulnerability). The report still says if tahlil could not tell about an advisory. |
@@ -69,7 +93,7 @@ project, or if the checkout can be without one: the search then ends at that fol
 A result that is not complete says so and why, with any status.
 
 Every status except 0 stops a CI job. GitHub allows few requests without an account, and CI machines share them, so
-give tahlil the token of the job there:
+give tahlil the token of the job if you run it without the action:
 
 ```yaml
 - run: tahlil
