@@ -113,6 +113,7 @@ priv fn doubts(findings: Vec<Finding>) -> str {
 
 priv fn scope_line(scope: Scope) -> str {
     let blood = if scope.blood.version == "" { "Checked only" } else { "Checked Blood ${scope.blood.version} and" }
+    if scope.blood.version == "" && scope.packages is .None { return "Nothing was checked. There is no package.lock.\n" }
     let .Some(packages) = scope.packages else { return "Checked Blood ${scope.blood.version}. There is no package.lock, so no packages were checked.\n${origin(scope.blood)}" }
     let left = scope.elsewhere.len()
     if left == 0 { return "$blood ${count(packages, "package", "packages")}.\n${origin(scope.blood)}" }

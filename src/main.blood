@@ -115,7 +115,7 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     let exceptions = read_exceptions(root, input.folder)?
     let packages = tahlil.project.locked_packages(root)?
     let (others, elsewhere) = components_of(packages ?? [])
-    if blood.version == "" && others.is_empty() { fail Failure { message: blood.missing } }
+    if blood.version == "" && others.is_empty() && exceptions.expired.is_empty() { fail Failure { message: blood.missing } }
     let components: Vec<Component> = []
     if parsed is .Some { components.push(Component { label: "Blood ${blood.version}", repository: tahlil.project.BLOOD_REPOSITORY, version: parsed }) }
     components.append_move(move others)

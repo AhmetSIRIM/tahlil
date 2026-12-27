@@ -8,6 +8,11 @@ test "a program is not used if tahlil cannot tell where it is from" {
         std.sys.write_text("/bin/curl", "")?
         assert !is_inside("/bin/curl", "/p")? && is_inside("/bin/curl", "/bin")? && is_inside("/bin/curl", "/")?
         assert (try is_inside("/bin/curl", "/gone")) is .Err && (try is_inside("/bin/gone", "/p")) is .Err
+        std.sys.Fs.symlink("/bin/turn", "/bin/turn")?
+        assert (try is_inside("/bin/turn", "/p")) is .Err
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set_bytes("PATH", b"/bin:/\xe9")?), std.sys.SystemProcess, Machine.Local } {
+            assert (try Machine.find("curl", "/p")) is .Err(Failure { message: "PATH holds a name that is not UTF-8, so tahlil cannot look for `curl`", .. })
+        }
         provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PATH", "/bin:/p/bin:bin::/gone:/usr"), ("GH_TOKEN", "a"), ("HOME", "/h"), ("GITHUB_TOKEN", "b")])?), std.sys.SystemProcess, Machine.Local } {
             assert Machine.find("curl", "/p")? == .Some(Program { path: "/bin/curl", env: ["HOME=/h", "PATH=/bin:/usr"] })
             assert Machine.find("blood", "/p")? is .None

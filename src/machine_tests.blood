@@ -122,6 +122,19 @@ test "a reason is given once, and packages that are not on GitHub are named with
     }
 }
 
+test "an ended exception is reported even if nothing could be checked" {
+    let ended = ("tahlil.exceptions", "Exceptions { exceptions: [Exception { id: \"GHSA-1111-1111-1111\", reason: \"r\", until: \"2020-02-01\" }] }")
+    let far: (str, str) = ("package.lock", lock().replace("github.com", "gitlab.com"))
+    let source: (str, str) = ("package.blood", "Package { deps: [Dep { name: \"a\", source: .Git { url: \"https://gitlab.com/o/r\", tag: \"v1.0.0\" } }] }")
+    provide { NoBlood } {
+        let (alone, status) = unpinned(["/p"], "", "", [("package.blood", "Package {}"), ended.clone()])
+        assert status == 1 && alone.starts_with("The exception for GHSA-1111-1111-1111 ended on 2020-02-01: r\n\nThis result is not complete:\n  The Blood version was not checked, ")
+        assert alone.ends_with("Nothing was checked. There is no package.lock.\n")
+        let (report, stops) = unpinned(["/p"], "", "", [far, source, ended])
+        assert stops == 1 && report.starts_with("The exception for ") && report.ends_with("Checked only 0 of 1 package. Not on GitHub, so not checked: a.\n")
+    }
+}
+
 test "the source of the version is named in every report" {
     let origin = "The project does not pin a Blood version. 0.0.25 is what /bin/blood says here"
     let far = lock().replace("github.com", "gitlab.com")
@@ -174,7 +187,7 @@ test "only the line of a published Blood is read" {
     }
     for line in [
         "", "\n", "blood", "blood \n", "0.0.25", "Blood 0.0.25", "blood v0.0.25", "blood 0.0.25-dev", "blood 0.0.25 ", "blood 0.0.25\n\n", "blood 0.0.25\r\n",
-        "blood 0.0.25 (dev)", "blood 0.0.25 (dev, store vintage #e480e909)", "blood 0.0.25 (#5e13, dev vintage #e4)", "blood 0.0.25 (store vintage #)",
+        "blood 0.0.25 (dev)", "blood 0.0.25 (dev, store vintage #e480e909)", "blood 0.0.25 (#5e13, dev vintage #e4)", "blood 0.0.25 (store vintage #)", "blood 0.0.25 (store vintage #e480e9090", "blood 0.0.25 (#5e13f0cd; store vintage #e480e909)",
         "blood 0.0.25 (store vintage #e480e909) dev", "blood 0.0.25 (store vintage #E480)", "blood 0.0.25\nblood 0.0.26\n", "blood 00.0.25", "blood 0.0.25 (shop vintage #e480e909)", "blood 0.0.25 (store age #e480e909)", "blood 0.0.25 (store vintage #e48z)",
         "blood 0.0.25 (#5e13f0cd, shop vintage #e480e909)", "blood 0.0.25 (#5e13f0cd, store age #e480e909)", "blood 0.0.25 (#5e13f0cd, store vintage e480e909)", "blood 0.0.99999999999999999999999999", "note\nblood 0.0.25",
     ] { assert version_from(line) is .None }

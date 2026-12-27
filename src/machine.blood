@@ -24,6 +24,9 @@ pub struct Program {
 
 pub layer Machine.Local: Machine needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     fn find(name: str, project: str) -> Option<Program> fails { Failure } {
+        if std.sys.Env.var("PATH") is .None && std.sys.Env.var_bytes("PATH") is .Some {
+            fail Failure { message: "PATH holds a name that is not UTF-8, so tahlil cannot look for `$name`" }
+        }
         let .Some(path) = std.sys.which(name, .BinaryOnly) else { return .None }
         let inside = try { is_inside(path, project)? } catch {
             std.sys.IoError { kind, .. } => fail Failure { message: "cannot follow the way to the program $path: $kind" }
