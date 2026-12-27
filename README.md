@@ -98,6 +98,35 @@ the version that you build with, so they are not repeated for these packages.
 If several packages share a repository, an advisory only counts for the one that it names. If it names something else,
 tahlil shows it and says so.
 
+## What your packages may do
+
+```console
+$ tahlil permissions
+http 0.0.22
+    Clock, Fs, Net, Process, Random, Scheduler
+csv 0.0.22
+    nothing on its own
+```
+
+The words are those of `caps` in Blood. `C code` stands for `allow_ffi`: such a package can do everything, whatever else
+is listed. Every package can also use what your code hands to it, such as an open file. The packages of your own project
+are not in the list, but tahlil names those that have no `caps`, because they may do everything. tahlil shows
+what the lock file says. Whether your project approves it is checked by Blood when it builds.
+
+With an older lock file, tahlil prints only what is new, as Markdown for a pull request:
+
+```sh
+git show origin/main:package.lock > /tmp/older.lock
+tahlil permissions --since /tmp/older.lock
+```
+
+| Package | Version | New |
+|---|---|---|
+| `csrf` | `1.7.1` to `1.7.2` | `C code`, `Net` |
+
+A package counts as new if it now comes from another repository or folder, or if it was only for tests before. This
+command asks nobody, and what it finds does not change the status.
+
 ## What a clean result means
 
 It means that no published advisory names your versions. It does not mean that your project is safe. tahlil does not
