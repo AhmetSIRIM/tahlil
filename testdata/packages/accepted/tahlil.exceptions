@@ -1,0 +1,9 @@
+Exceptions {
+  exceptions: [
+    Exception {
+      id: "GHSA-rq77-p4h8-4crw"
+      reason: "An example that stays vulnerable on purpose."
+      until: "9999-12-31"
+    }
+  ]
+}

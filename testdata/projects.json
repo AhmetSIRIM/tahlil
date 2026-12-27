@@ -62,6 +62,14 @@
       ]
     },
     {
+      "folder": "testdata/packages/accepted",
+      "status": 0,
+      "says": "Found 1 known vulnerability, which is accepted.",
+      "vulnerabilities": [
+        "GHSA-rq77-p4h8-4crw"
+      ]
+    },
+    {
       "folder": "testdata/packages/fixed",
       "status": 0,
       "says": "Checked Blood 0.0.25 and 1 package.",
