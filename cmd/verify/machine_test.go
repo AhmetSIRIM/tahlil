@@ -22,12 +22,13 @@ const (
 type computer struct {
 	t                       *testing.T
 	project, programs, note string
+	token                   string
 }
 
 func newComputer(t *testing.T) computer {
 	t.Helper()
 	top := t.TempDir()
-	c := computer{t, filepath.Join(top, "Project"), filepath.Join(top, "programs"), filepath.Join(top, "note")}
+	c := computer{t: t, project: filepath.Join(top, "Project"), programs: filepath.Join(top, "programs"), note: filepath.Join(top, "note")}
 	for _, folder := range []string{c.programs, filepath.Join(c.project, "bin"), filepath.Join(c.project, "src")} {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			t.Fatal(err)
@@ -62,7 +63,7 @@ func (c computer) run(path string, arguments ...string) (int, string) {
 	}
 	command := exec.Command(program, arguments...)
 	command.Dir = c.project
-	command.Env = []string{"PATH=" + path, "NOTE=" + c.note}
+	command.Env = []string{"PATH=" + path, "NOTE=" + c.note, "GH_TOKEN=" + c.token}
 	text, err := command.CombinedOutput()
 	if _, ended := err.(*exec.ExitError); err != nil && !ended {
 		c.t.Fatal(err)
@@ -262,6 +263,21 @@ func TestWithoutCurlThereIsNoResult(t *testing.T) {
 	}
 	if code, output := c.run(c.programs); code != 1 || output != "tahlil: curl is not installed, and tahlil needs it to ask GitHub\n" {
 		t.Errorf("status %d: %s", code, output)
+	}
+}
+
+// The token is larger than a pipe holds, so tahlil still writes when curl has stopped reading.
+func TestACurlThatDoesNotReadItsSettingsIsHeard(t *testing.T) {
+	for script, says := range map[string]string{
+		"exec 0<&-\necho 'curl: (2) no memory' >&2\nexit 2\n": "cannot reach GitHub: curl: (2) no memory",
+		"exec 0<&-\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n":     "cannot run curl: it did not read its settings",
+	} {
+		c := newComputer(t)
+		c.write(filepath.Join(c.programs, "curl"), "#!/bin/sh\n"+script)
+		c.token = strings.Repeat("a", 100_000)
+		if code, output := c.run(c.programs, "--blood-version", "0.0.25"); code != 1 || output != "tahlil: "+says+"\n" {
+			t.Errorf("status %d: %.300s", code, output)
+		}
 	}
 }
 
