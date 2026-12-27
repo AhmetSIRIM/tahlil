@@ -107,7 +107,7 @@ test "an answer that is not what was asked for is an error" {
     assert problem("[${ONE.replace("GHSA-aaaa-bbbb-2222", "GHSA-aaaa-bbbb-2222/../x")}]") == "an advisory has a strange ID"
     assert problem("[${ONE.replace("\"<= 1.0.0\"", "7")}]") == "the field `vulnerable_version_range` of an advisory is not a text"
     for state in ["PUBLISHED", "new"] { assert problem("[${ONE.replace("published", state)}]") == "an advisory has an unknown `state`" }
-    for time in [" ", "2Z", "2026-12-26", "2026-12-26 00:00:00Z", "2not-a-timeZ", "20x6-12-26T00:00:00Z"] {
+    for time in [" ", "2Z", "2026-12-26", "2026-12-26 00:00:00Z", "2not-a-timeZ", "20x6-12-26T00:00:00Z", "2026-12-26T00:00:00Zx"] {
         assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"$time\"")}]") == "an advisory was withdrawn at a strange time"
     }
     assert problem("[${ONE.replace("\"state\":\"published\",", "")}]") == "an advisory has no `state`"
