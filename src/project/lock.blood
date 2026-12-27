@@ -47,7 +47,7 @@ pub fn locked_packages(root: Root) -> Option<Vec<Package>> needs { std.sys.Fs } 
     let path = std.path.join(root.folder, "package.lock")
     let members = root.packages()?
     let wanted = wanted_packages(root, members)?
-    let .Some(text) = read_file(path)? else {
+    let .Some(text) = read_lock_text(path)? else {
         for w in wanted { if !(w.origin is .Here) { fail tahlil.Failure { message: "$path is missing, so tahlil cannot see the packages. Run `blood pkg lock`" } } }
         return .None
     }
@@ -63,8 +63,15 @@ pub fn locked_packages(root: Root) -> Option<Vec<Package>> needs { std.sys.Fs } 
 
 /// Reads a lock that does not have to fit a project, such as an older one.
 pub fn read_other_lock(path: str) -> Vec<Package> needs { std.sys.Fs } fails { tahlil.Failure } {
-    let .Some(text) = read_file(path)? else { fail tahlil.Failure { message: "$path: there is no such file" } }
+    let .Some(text) = read_lock_text(path)? else { fail tahlil.Failure { message: "$path: there is no such file" } }
     parse_lock(path, text)?
+}
+
+/// Reads the text of a lock. Blood refuses a folder with that name, so it does not count as a missing lock.
+priv fn read_lock_text(path: str) -> Option<str> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let is_folder = if (try std.sys.Fs.stat(path)) is .Ok(found) { found.kind is .Dir } else { false }
+    if is_folder { fail tahlil.Failure { message: "$path: this is a folder" } }
+    read_file(path)?
 }
 
 priv fn parse_lock(path: str, text: str) -> Vec<Package> fails { tahlil.Failure } {

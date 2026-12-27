@@ -40,6 +40,25 @@ test "lists what each package may do" {
     assert permissions("none").0.starts_with("The project has no packages from outside.\n")
 }
 
+test "a folder in the place of a lock is an error" {
+    provide { std.sys.MemFs, Unreachable } {
+        std.sys.Fs.make_dir_all("/p/package.lock")?
+        std.sys.write_text("/p/package.blood", "Package { name: \"p\", caps: [] }")?
+        std.sys.Fs.make_dir_all("/q")?
+        std.sys.write_text("/q/package.blood", "Package { name: \"q\", caps: [] }")?
+        for line in ["permissions /p", "--blood-version 0.0.25 /p", "permissions --since /p/package.lock /q"] {
+            assert (try run(line.split(" "))) is .Err(Failure { status: 1, message: "/p/package.lock: this is a folder" })
+        }
+    }
+}
+
+test "names the version and accepts callbacks of C code" {
+    assert permissions(locked("a", "ref: \"refs/tags/1.2.0\", allow_ffi: true, allow_callbacks: [\"on_row\"]")).0.starts_with("a 1.2.0\n    C code\n")
+    assert permissions(locked("a", "rev: \"main\"").replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\", ", "")).0.starts_with("a without a version\n")
+    let long = permissions(locked("a".repeat(150), "ref: \"refs/tags/v1.0.0-${"b".repeat(300)}\"")).0
+    assert long.starts_with("${"a".repeat(128)}... 1.0.0-${"b".repeat(122)}...\n")
+}
+
 test "shows only the permissions that are new" {
     let before = "${locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Fs, .Env]")}${locked("b", "caps: [.Net]")}${locked("gone", "caps: [.Net]")}"
     let now = "${locked("a", "ref: \"refs/tags/v1.1.0\", caps: [.Net, .Fs], allow_ffi: true")}${locked("b", "caps: [.Net]")}${locked("c", "caps: [.Tty]")}${locked("d", "")}"
