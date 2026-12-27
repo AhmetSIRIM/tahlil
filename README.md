@@ -284,6 +284,8 @@ go run ./cmd/verify -cache /tmp/projects testdata/projects.json
 
 Advisories that were published after the answers were written down are only printed.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) has the other checks, and what a change needs.
+
 ## License
 
 [MIT](LICENSE)
