@@ -1,0 +1,141 @@
+namespace tahlil
+
+/// The value of the only line with this field.
+priv fn field(json: str, name: str) -> str {
+    let found: Vec<str> = [line.trim().clone() for line in json.split("\n") if line.trim().starts_with("\"$name\": ")]
+    if found.len() != 1 { return "${found.len()} lines" }
+    let value = found[0][name.len() + 4..].clone()
+    value.strip_suffix(",") ?? value
+}
+
+priv const ACCEPTED: str = "Exceptions { exceptions: [Exception { id: \"GHSA-1111-1111-1111\", reason: \"r \\\"q\\\"\", until: \"2027-02-01\" }] }"
+
+test "the result names the worst that is true, and the status is that of the text" {
+    let sure = OLD.replace("NAME", "a")
+    let open = sure.replace("<= 1.0.0", "old ones")
+    let elsewhere = "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}${dep("b", "https://gitlab.com/o/r", TAG)}] }"
+    let cases: Vec<(str, str, str, str, str)> = [
+        // The answer about the package, the exceptions, the lock, and the result with and without a Blood version.
+        (sure.clone(), "", lock(), "\"vulnerable\"", "\"vulnerable\""),
+        (sure.clone(), ACCEPTED, lock(), "\"accepted\"", "\"incomplete\""),
+        (open.clone(), "", lock(), "\"cannot_tell\"", "\"incomplete\""),
+        (open, ACCEPTED, lock(), "\"cannot_tell\"", "\"incomplete\""),
+        ("[]", "", lock(), "\"none_known\"", "\"incomplete\""),
+        ("[]", "", elsewhere, "\"not_all_checked\"", "\"incomplete\""),
+    ]
+    for (package, exceptions, locked, complete, incomplete) in cases {
+        let files: Vec<(str, str)> = [("package.lock", locked.clone()), (if exceptions == "" { "other" } else { "tahlil.exceptions" }, exceptions.clone())]
+        if locked.contains("gitlab") {
+            files.push(("package.blood", "Package { deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", tag: \"v1.0.0\" } }, Dep { name: \"b\", source: .Git { url: \"https://gitlab.com/o/r\", tag: \"v1.0.0\" } }] }"))
+        }
+        provide { Prints("blood 0.0.25\n") } {
+            let (json, status) = unpinned(["/p", "--json"], "[]", package, files)
+            assert field(json, "result") == complete && json.contains("\"failures\": [],")
+            assert status == unpinned(["/p"], "[]", package, files).1
+        }
+        provide { NoBlood } {
+            let (json, status) = unpinned(["--json", "/p"], "[]", package, files)
+            assert field(json, "result") == incomplete && field(json, "unused") == "null" && field(json, "left_out") == "null"
+            assert status == unpinned(["/p"], "[]", package, files).1 && !json.contains("\"failures\": []")
+        }
+    }
+}
+
+test "the report for a program says all that the text says" {
+    provide { Prints("blood 0.0.22\n") } {
+        let files: Vec<(str, str)> = [("package.lock", lock()), ("tahlil.exceptions", ACCEPTED)]
+        let (json, _) = unpinned(["/p", "--json"], OLD.replace("NAME", "Blood toolchain").replace("1111\"", "2222\""), OLD.replace("NAME", "a"), files)
+        assert json.starts_with("{\n  \"format\": 1,\n  \"command\": \"check\",\n  \"tahlil\": \"$VERSION\",\n") && json.ends_with("}\n")
+        assert field(json, "source") == "\"installed\"" && field(json, "program") == "\"/bin/blood\""
+        assert json.contains("\"state\": \"vulnerable\",\n      \"places\": [\n        {\n          \"kind\": \"blood\",\n          \"name\": \"Blood\",\n          \"version\": \"0.0.22\",\n          \"commit\": null,")
+        assert json.contains("\"state\": \"accepted\",\n      \"places\": [\n        {\n          \"kind\": \"package\",\n          \"name\": \"a\",\n          \"version\": \"1.0.0\",")
+        assert json.contains("\"exception\": {\n        \"id\": \"GHSA-1111-1111-1111\",\n        \"reason\": \"r \\\"q\\\"\",\n        \"until\": \"2027-02-01\"\n      }")
+        assert field(json, "count") == "1" && field(json, "left_out") == "0" && field(json, "note").contains("does not mean that the project is safe")
+        let (unclear, _) = unpinned(["/p", "--json"], "[]", OLD.replace("NAME", "a").replace("<= 1.0.0", "old"), files)
+        assert field(unclear, "doubt") == "\"range\"" && field(unclear, "state") == "\"cannot_tell\""
+        let (unused, _) = unpinned(["/p", "--json"], "[]", "[]", files)
+        assert unused.contains("\"unused\": [\n      {\n        \"id\": \"GHSA-1111-1111-1111\"") && unused.contains("\"advisories\": []")
+        let (ended, _) = unpinned(["/p", "--json"], "[]", "[]", [("package.lock", lock()), ("tahlil.exceptions", ACCEPTED.replace("2027-02-01", "2020-02-01"))])
+        assert ended.contains("\"ended\": [\n      {\n        \"id\": \"GHSA-1111-1111-1111\"")
+        assert field(unpinned(["/p", "--json", "--blood-version", "0.0.25"], "[]", "[]", files).0, "source") == "\"option\""
+    }
+    provide { NoBlood } {
+        let (json, _) = unpinned(["/p", "--json"], "[]", "[]", [("package.lock", lock()), ("tahlil.exceptions", ACCEPTED)])
+        assert field(json, "version") == "null" && field(json, "source") == "null" && field(json, "unused") == "null"
+    }
+}
+
+test "the JSON holds only plain characters" {
+    provide { Prints("blood 0.0.22\n") } {
+        let (json, _) = unpinned(["/p", "--json"], OLD.replace("NAME", "Blood toolchain").replace("\"s\"", "\"\\u001b[2J\\u007f\\u009b\\u202e\\u2028\\ud83e\\ude78\\\\ \\\" é\\n\""), "[]", [("package.lock", lock())])
+        assert field(json, "summary") == "\"\\u001b[2J\\u007f\\u009b\\u202e\\u2028\\ud83e\\ude78\\\\ \\\" \\u00e9\\n\""
+        for i in 0..json.len() { assert json.byte(i) == '\n' || (json.byte(i) >= ' ' && json.byte(i) < 0x7f) }
+    }
+}
+
+test "each field of a mixed report is that of its package" {
+    provide { Prints("blood 0.0.25\n") } {
+        let locked = "Lock { deps: [${dep("a", "https://github.com/o/r", "$TAG, test_only: true")}${dep("b", "https://gitlab.com/o/r", TAG)}${dep("c", "https://github.com/o/r", "")}] }".replace("commit: \"$COMMIT\", \n", "commit: \"$COMMIT\"")
+        let git = "tag: \"v1.0.0\" }"
+        let manifest = "Package { toolchain: \"0.0.25\", deps: [Dep { name: \"b\", source: .Git { url: \"https://gitlab.com/o/r\", $git }, Dep { name: \"c\", source: .Git { url: \"https://github.com/o/r\" } }], test_deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", $git }] }"
+        let files: Vec<(str, str)> = [("package.lock", locked), ("package.blood", manifest), ("tahlil.exceptions", ACCEPTED)]
+        let closed = "{\"ghsa_id\":\"GHSA-3333-3333-3333\",\"state\":\"closed\",\"summary\":\"s\"}]"
+        let answer = OLD.replace("NAME", "a").replace("}]}]", "}]}, $closed")
+        let (json, status) = unpinned(["/p", "--json"], "[]", answer, files)
+        assert status == 0 && field(json, "result") == "\"not_all_checked\"" && field(json, "source") == "\"project\""
+        assert json.contains("\"lock\": true,\n    \"count\": 3,\n    \"not_on_github\": [\n      \"b\"\n    ]") && field(json, "left_out") == "1"
+        assert field(json, "url") == "\"https://github.com/o/r/security/advisories/GHSA-1111-1111-1111\"" && field(json, "severity") == "\"high\"" && json.contains("\"fixed\": [\n        \"1.0.1\"\n      ]")
+        assert json.contains("\"commit\": \"$COMMIT\",\n          \"test_only\": true,\n          \"doubt\": null")
+        assert field(json, "unused") == "[]"
+        let (unclear, _) = unpinned(["/p", "--json"], "[]", answer.replace("<= 1.0.0", "old"), files)
+        assert field(unclear, "result") == "\"cannot_tell\""
+        let (partly, stops) = unpinned(["/p", "--json"], "", answer, files)
+        assert stops == 1 && field(partly, "result") == "\"incomplete\"" && field(partly, "left_out") == "null"
+        let (alone, _) = unpinned(["/p", "--json"], "[]", "[]", [("package.blood", "Package { toolchain: \"0.0.25\" }")])
+        assert alone.contains("\"lock\": false,\n    \"count\": 0,\n    \"not_on_github\": []")
+    }
+}
+
+test "one unclear or doubtful part shows in a report with others" {
+    let source = "source: .Git { url: \"https://github.com/o/r\", tag: \"v1.0.0\" }"
+    let files: Vec<(str, str)> = [
+        ("package.lock", "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}${dep("b", "https://github.com/o/r", TAG)}] }"),
+        ("package.blood", "Package { deps: [Dep { name: \"a\", $source }, Dep { name: \"b\", $source }] }"),
+        ("tahlil.exceptions", ACCEPTED),
+    ]
+    let part = "{\"package\":{\"name\":\"b\"},\"vulnerable_version_range\":\"<= 1.0.0\",\"patched_versions\":\"1.0.2\"}"
+    // `a` is in doubt and comes first, `b` is sure.
+    let mixed = OLD.replace("NAME", "a").replace("<= 1.0.0", "old").replace("}]}]", "},$part]}]")
+    let unclear = OLD.replace("NAME", "a").replace("<= 1.0.0", "old").replace("1111-1111", "1111-2222").replace("\"high\"", "null").replace("\"1.0.1\"", "null")
+    let both = "${mixed.strip_suffix("]") ?? ""},${unclear[1..]}"
+    provide { Prints("blood 0.0.25\n") } {
+        let (json, _) = unpinned(["/p", "--json"], "[]", mixed, files)
+        assert field(json, "result") == "\"accepted\"" && field(json, "state") == "\"accepted\"" && field(json, "commit") == "2 lines"
+        assert json.contains("\"fixed\": [\n        \"1.0.1\",\n        \"1.0.2\"\n      ]") && json.contains("\"doubt\": \"range\"") && json.contains("\"doubt\": null")
+        assert unpinned(["/p"], "[]", mixed, files).0.contains("Fixed in:  1.0.1, 1.0.2\n")
+        let (two, _) = unpinned(["/p", "--json"], "[]", both, files)
+        assert field(two, "result") == "\"cannot_tell\"" && two.contains("\"state\": \"accepted\"") && two.contains("\"state\": \"cannot_tell\"")
+        assert !json.contains("\"test_only\": true")
+        assert two.contains("\"severity\": \"unknown\"") && two.contains("\"fixed\": null")
+        let (doubt, _) = unpinned(["/p", "--json"], "[]", mixed.replace("<= 1.0.0", "old"), files)
+        assert field(doubt, "state") == "\"cannot_tell\"" && field(doubt, "reason") == "\"r \\\"q\\\"\""
+        // Without the answer about Blood, what is known stays in the report.
+        let ended: Vec<(str, str)> = [(name.clone(), text.replace("2027-02-01", "2020-02-01")) for (name, text) in files]
+        let (partly, status) = unpinned(["/p", "--json"], "", mixed, ended)
+        assert status == 3 && field(partly, "result") == "\"vulnerable\"" && field(partly, "id") == "2 lines" && field(partly, "unused") == "null"
+        assert partly.contains("\"ended\": [\n      {\n        \"id\": \"GHSA-1111-1111-1111\"")
+        for line in ["--version --json", "--json --version"] { assert unpinned(line.split(" "), "", "", []).0 == "tahlil $VERSION\n" }
+    }
+}
+
+test "a tag that is no version is not shown as one" {
+    provide { Prints("blood 0.0.25\n") } {
+        let tag = "ref: \"refs/tags/http-1.2\""
+        let files: Vec<(str, str)> = [
+            ("package.lock", "Lock { deps: [${dep("a", "https://github.com/o/r", tag)}] }"),
+            ("package.blood", "Package { toolchain: \"0.0.25\", deps: [Dep { name: \"a\", source: .Git { url: \"https://github.com/o/r\", tag: \"http-1.2\" } }] }"),
+        ]
+        let (json, _) = unpinned(["/p", "--json"], "[]", OLD.replace("NAME", "a").replace("<= 1.0.0", "old"), files)
+        assert json.contains("\"name\": \"a\",\n          \"version\": null,") && field(json, "program") == "null"
+    }
+}

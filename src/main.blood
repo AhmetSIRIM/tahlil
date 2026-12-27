@@ -7,19 +7,20 @@ const FOUND: u8 = 3
 
 priv const USAGE: str = """
     Usage: tahlil [options] [folder]
-           tahlil permissions [--since <package.lock>] [folder]
+           tahlil permissions [--since <package.lock>] [--json] [folder]
 
     Looks for known vulnerabilities in the Blood version and the packages that a project uses.
     Without a folder, it looks at the project in the current one.
 
       --blood-version <version>  The version to check, instead of the one that the project pins or
                                  that is installed.
+      --json                     Print one JSON document instead of text.
       -h, --help                 Print this help.
       --version                  Print the version of tahlil.
 
     `tahlil permissions` lists what each package may do. With --since and an older package.lock, it
-    prints only what is new, as Markdown for a pull request. It asks nobody, and what it finds does
-    not change the status.
+    prints only what is new, as Markdown for a pull request. With --json, it prints all packages
+    and what is new in each. It asks nobody, and what it finds does not change the status.
 
     tahlil asks GitHub with curl. GH_TOKEN or GITHUB_TOKEN raises the limit for requests.
 
@@ -56,6 +57,7 @@ struct Input {
     blood_version: str = ""
     help: bool = false
     version: bool = false
+    json: bool = false
     permissions: bool = false
     since: str = ""
 }
@@ -71,6 +73,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
         match arg {
             "--help" | "-h" => { input.help = true }
             "--version" => { input.version = true }
+            "--json" => { input.json = true }
             "--blood-version" => {
                 input.blood_version = if i < args.len() { args[i].clone() } else { "" }
                 i += 1
@@ -109,7 +112,7 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     if input.help { return (USAGE, 0) }
     if input.version { return ("tahlil $VERSION\n", 0) }
     let root = tahlil.project.find_root(input.folder)?
-    if input.permissions { return (show_permissions(root, input.since)?, 0) }
+    if input.permissions { return (show_permissions(root, input)?, 0) }
     let blood = blood_of(root, input.blood_version)?
     let parsed = tahlil.advisory.parse_version(blood.version)
     let exceptions = read_exceptions(root, input.folder)?
@@ -117,7 +120,7 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     let (others, elsewhere) = components_of(packages ?? [])
     if blood.version == "" && others.is_empty() && exceptions.expired.is_empty() { fail Failure { message: blood.missing } }
     let components: Vec<Component> = []
-    if parsed is .Some { components.push(Component { label: "Blood ${blood.version}", repository: tahlil.project.BLOOD_REPOSITORY, version: parsed }) }
+    if parsed is .Some { components.push(Component { label: "Blood ${blood.version}", shown_version: blood.version.clone(), repository: tahlil.project.BLOOD_REPOSITORY, version: parsed }) }
     components.append_move(move others)
     let outcome = check(components)
     if outcome.answers == 0 && exceptions.expired.is_empty() {
@@ -125,21 +128,23 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
         fail Failure { message: std.text.join(outcome.failures, "\n") }
     }
     let scope = Scope { blood, packages: if packages is .Some(all) { .Some(all.len()) } else { .None }, elsewhere }
-    (write_report(scope, outcome, exceptions), status_of(scope, outcome, exceptions))
+    (if input.json { write_json(scope, outcome, exceptions) } else { write_report(scope, outcome, exceptions) }, status_of(scope, outcome, exceptions))
 }
 
-priv fn show_permissions(root: tahlil.project.Root, since: str) -> str needs { std.sys.Fs } fails { Failure } {
+priv fn show_permissions(root: tahlil.project.Root, input: Input) -> str needs { std.sys.Fs } fails { Failure } {
     let packages = tahlil.project.locked_packages(root)? ?? []
     let open: Vec<str> = []
     for p in root.packages()? { if p.is_open()? { open.push(p.label()?) } }
     open.sort()
-    if since == "" { list_permissions(packages, open) } else { compare_permissions(tahlil.project.read_other_lock(since)?, packages, open) }
+    let before: Option<Vec<tahlil.project.Package>> = if input.since == "" { .None } else { .Some(tahlil.project.read_other_lock(input.since)?) }
+    if input.json { return write_permissions_json(before, packages, open) }
+    if before is .Some(old) { compare_permissions(old, packages, open) } else { list_permissions(packages, open) }
 }
 
 /// A vulnerability counts more than a missing answer: both stop a build, but only one is a result.
 priv fn status_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> u8 {
     for f in outcome.findings { if exceptions.lets_count(f) { return FOUND } }
-    if outcome.failures.is_empty() && scope.blood.missing == "" { 0 } else { 1 }
+    if is_complete(scope, outcome) { 0 } else { 1 }
 }
 
 /// The Blood version to check: the one that was asked for, or that the project pins, or that is installed. A broken pin
@@ -147,11 +152,11 @@ priv fn status_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> u8 
 priv fn blood_of(root: tahlil.project.Root, asked: str) -> Blood needs { std.sys.Fs, Machine } fails { Failure } {
     let pinned = root.toolchain()?
     if pinned is .Some(version) && tahlil.advisory.parse_version(version) is .None { fail Failure { message: "cannot read the version $version" } }
-    if asked != "" { return Blood { version: asked.clone() } }
-    if pinned is .Some(version) { return Blood { version } }
+    if asked != "" { return Blood { version: asked.clone(), source: "option" } }
+    if pinned is .Some(version) { return Blood { version, source: "project" } }
     try {
         let (version, program) = installed_blood(root.checkout())?
-        Blood { version, program }
+        Blood { version, source: "installed", program }
     } catch {
         Failure { message, .. } => Blood {
             missing: "The Blood version was not checked, because ${root.path} does not pin one and $message. Add `toolchain: \"X.Y.Z\"` to it, or give --blood-version",

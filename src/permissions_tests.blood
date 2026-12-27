@@ -13,14 +13,16 @@ layer Unreachable: tahlil.advisory.GitHub {
 }
 
 /// What `tahlil permissions` says about a project, and with `before` about the changes since that lock.
-priv fn permissions(now: str, before: str = "", manifest: str = "caps: []") -> (str, u8) {
+priv fn permissions(now: str, before: str = "", manifest: str = "caps: []", json: bool = false) -> (str, u8) {
     provide { std.sys.MemFs, Day, NoBlood, Unreachable } {
         try {
             std.sys.Fs.make_dir_all("/p")?
             std.sys.write_text("/p/package.blood", "Package { name: \"p\", $manifest }")?
             if now != "none" { std.sys.write_text("/p/package.lock", "Lock { deps: [$now] }")? }
             if before != "" { std.sys.write_text("/old.lock", if before == "nothing" { "Lock { deps: [] }" } else { "Lock { deps: [$before] }" })? }
-            run(if before == "" { ["permissions", "/p"] } else { ["permissions", "--since", "/old.lock", "/p"] })?
+            let args: Vec<str> = if before == "" { ["permissions", "/p"] } else { ["permissions", "--since", "/old.lock", "/p"] }
+            if json { args.push("--json") }
+            run(args)?
         } catch {
             Failure { message, status } => (message, status)
             std.sys.IoError { path, .. } => ("io: $path", 99)
@@ -114,6 +116,9 @@ test "shows only the permissions that are new" {
         assert permissions(tagged.replace("[.Net]", "[.Fs, .Net]"), moved.replace("v1.0.0", tag)).0.contains("| `a` | now another commit, `1.0.0` | `Net` |")
     }
     assert permissions(plain, plain.replace("80dccb9209", "80dccb9000").replace("[.Net]", "[]")).0.contains("| `a` | now another commit, `commit 80dccb9` | `Net` |")
+    // Two versions that look the same after the shortening.
+    let long = tagged.replace("v1.0.0", "v1.0.0-${"a".repeat(200)}")
+    assert permissions(long, long.replace("aaa\"", "aab\"").replace("[.Net]", "[]")).0.contains("| `a` | now another version, `1.0.0-aaa")
     // Nothing moved, or the lock does not say.
     let vague = tagged.replace("commit: \"$COMMIT\"", "rev: \"main\"")
     let cases: Vec<(str, str)> = [(tagged.clone(), tagged.clone()), (tagged.clone(), vague.clone()), (vague, tagged.clone())]
@@ -135,6 +140,10 @@ test "another source or a move out of the tests makes all permissions new" {
     let tested = locked("a", "caps: [.Net], test_only: true")
     assert permissions(tested, tested).0.starts_with("No package")
     assert permissions(locked("a", "caps: [.Net, .Fs], test_only: true"), tested).0.contains("| `a` (only in tests) | `commit 80dccb9` | `Fs` |")
+    let strong = locked("a", "allow_ffi: true")
+    for before in ["nothing", strong.replace("github.com/o/r", "github.com/x/r"), locked("a", "allow_ffi: true, test_only: true")] {
+        assert permissions(strong, before).0.contains(", `commit 80dccb9` | `C code` |")
+    }
     let elsewhere = locked("a", "caps: [.Net], url: \"https://gitlab.com/o/r\"")
     assert permissions(elsewhere, elsewhere).0.starts_with("No package")
     assert permissions(locked("a", "caps: [.Net], url: \"https://gitlab.com/x/y\""), elsewhere).0.contains("| now from another place, ")
@@ -186,4 +195,75 @@ test "every package of the project without limits is named" {
         assert run(["permissions", "/w"])?.0.ends_with("so they may do everything:\n    b?|, c, ${"x".repeat(128)}...\n")
         assert run(["permissions", "--since", "/old.lock", "/w"])?.0.ends_with("so they may do everything: `b??`, `c`, `${"x".repeat(128)}...`\n")
     }
+}
+
+test "a program gets the permissions and what happened to each package" {
+    let base = locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Fs]")
+    let (alone, status) = permissions(base.replace("[.Fs]", "[.Fs], allow_ffi: true"), "", "caps: []", true)
+    assert status == 0 && alone.contains("\"command\": \"permissions\"") && alone.contains("\"compared\": false") && alone.contains("\"since\": null")
+    assert alone.contains("\"name\": \"a\",\n      \"version\": \"1.0.0\",\n      \"commit\": \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\",\n      \"test_only\": false,\n      \"caps\": [\n        \"Fs\"\n      ],\n      \"allow_ffi\": true,")
+    let cases: Vec<(str, str, str, str)> = [
+        (base.clone(), "none_seen", "\"1.0.0\"", "[]"),
+        (locked("b", "caps: [.Fs]"), "added", "null", "[\n          \"Fs\"\n        ]"),
+        (base.replace("github.com/o/r", "github.com/x/r"), "other_source", "\"1.0.0\"", "[\n          \"Fs\"\n        ]"),
+        (base.replace("[.Fs]", "[.Fs], test_only: true"), "out_of_tests", "\"1.0.0\"", "[\n          \"Fs\"\n        ]"),
+        (base.replace("v1.0.0", "v0.9.0").replace("[.Fs]", "[]"), "other_version", "\"0.9.0\"", "[\n          \"Fs\"\n        ]"),
+        (base.replace("80dccb9", "90dccb9"), "other_commit", "\"1.0.0\"", "[]"),
+        (base.replace("ref: \"refs/tags/v1.0.0\", ", ""), "none_seen", "null", "[]"),
+        (base.replace("ref: \"refs/tags/v1.0.0\", ", "").replace("80dccb9", "90dccb9"), "other_version", "null", "[]"),
+    ]
+    for (before, change, version, caps) in cases {
+        let (json, _) = permissions(base, before, "caps: []", true)
+        assert json.contains("\"compared\": true") && json.contains("\"change\": \"$change\",\n        \"older_version\": $version,")
+        assert json.contains("\"new_caps\": $caps,\n        \"new_allow_ffi\": false")
+    }
+    assert permissions(base.replace("[.Fs]", "[.Fs], allow_ffi: true"), base, "caps: []", true).0.contains("\"new_caps\": [],\n        \"new_allow_ffi\": true")
+}
+
+test "each package gets its own changes, and commits without a version are compared" {
+    let plain = locked("a", "caps: [.Fs]")
+    let last = locked("z", "url: \"https://github.com/o/z\", ref: \"refs/tags/v3.0.0\", caps: [.Env, .Net], allow_ffi: true, test_only: true")
+    let before = "${plain.replace("80dccb9", "90dccb9")}${last.replace("v3.0.0", "v2.0.0").replace(", .Net], allow_ffi: true", "]")}"
+    let (json, _) = permissions("$plain$last", before, "version: \"1.0.0\"", true)
+    let parts = json.split("\"name\": ")
+    assert parts.len() == 3 && json.contains("\"unlimited\": [\n    \"p\"\n  ]")
+    assert parts[1].contains("\"version\": null,") && parts[1].contains("\"change\": \"other_commit\",\n        \"older_version\": null,\n        \"older_commit\": \"90dccb9209ebe7b503c067dc830fcbd4aa2e74eb\",\n        \"new_caps\": [],\n        \"new_allow_ffi\": false")
+    assert parts[2].contains("\"version\": \"3.0.0\",") && parts[2].contains("\"test_only\": true") && parts[2].contains("\"change\": \"other_version\",\n        \"older_version\": \"2.0.0\",\n        \"older_commit\": \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\",\n        \"new_caps\": [\n          \"Net\"\n        ],\n        \"new_allow_ffi\": true")
+    let branch = locked("a", "caps: []").replace("commit: \"$COMMIT\"", "rev: \"main\"")
+    assert permissions(branch.replace("main", "other"), branch, "caps: []", true).0.contains("\"change\": \"none_seen\",\n        \"older_version\": null,\n        \"older_commit\": null")
+}
+
+test "a package is compared with that of its name, and a new source comes first" {
+    let a = locked("a", "url: \"https://github.com/o/a\", ref: \"refs/tags/v1.0.0\", caps: [.Fs]")
+    let b = locked("b", "url: \"https://github.com/o/b\", ref: \"refs/tags/v2.0.0\", caps: []")
+    let (json, _) = permissions("${a.replace("v1", "v3")}$b", "$b$a", "caps: []", true)
+    let parts = json.split("\"name\": ")
+    assert parts[1].contains("\"older_version\": \"1.0.0\"") && parts[2].contains("\"older_version\": \"2.0.0\"")
+    let moved = permissions(a, a.replace("o/a", "o/x").replace("caps:", "test_only: true, caps:"), "caps: []", true).0
+    assert moved.contains("\"change\": \"other_source\"")
+}
+
+test "another content is seen without another version or commit" {
+    let tagged = locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Net]")
+    let branch = tagged.replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\"", "rev: \"main\"").replace("ref: \"refs/tags/v1.0.0\", ", "")
+    for lock in [tagged.clone(), branch.clone()] {
+        let other = lock.replace("blake3:0", "blake3:1")
+        assert permissions(lock, other, "caps: []", true).0.contains("\"change\": \"other_content\"")
+        assert permissions(lock, other.replace("[.Net]", "[]")).0 == permissions(lock, lock.replace("[.Net]", "[]")).0
+    }
+    let (json, _) = permissions(branch, tagged, "caps: []", true)
+    assert json.contains("\"change\": \"other_version\"") && json.contains("\"commit\": null") && json.contains("Whether your project approves this is not checked here.")
+    // From a version to a commit without one, and from nothing to a version.
+    let plain = tagged.replace("ref: \"refs/tags/v1.0.0\", ", "").replace("80dccb9", "90dccb9")
+    assert permissions(plain, tagged, "caps: []", true).0.contains("\"change\": \"other_version\"")
+    assert permissions(branch.replace("rev: \"main\"", "rev: \"v1.0.0\", ref: \"refs/tags/v1.0.0\""), branch, "caps: []", true).0.contains("\"change\": \"other_version\"")
+}
+
+test "a package that went from a branch to a commit has no version on either side" {
+    let pinned = locked("a", "caps: [.Net]")
+    let branch = pinned.replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\"", "rev: \"main\"").replace("[.Net]", "[]")
+    for (now, before) in [(pinned.clone(), branch.clone()), (branch.replace("[]", "[.Net]"), pinned.replace("[.Net]", "[]"))] {
+        assert permissions(now, before, "caps: []", true).0.contains("\"change\": \"none_seen\"")
+    }
+    assert permissions(pinned, branch).0.contains("| `a` | `without a version` to `commit 80dccb9` | `Net` |")
 }
