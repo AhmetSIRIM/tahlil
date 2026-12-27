@@ -123,9 +123,11 @@ pub fn Root.label(root: Root) -> str fails { tahlil.Failure } {
 /// Whether a package of the project sets no limit for itself. Then it may do everything.
 pub fn Root.is_open(root: Root) -> bool fails { tahlil.Failure } {
     if root.manifest.field("caps") is .None { return true }
-    try { let _ = root.manifest.names("caps")?; false } catch {
+    let caps = try { root.manifest.names("caps")? } catch {
         tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "${root.path}: $message" }
     }
+    for cap in caps { if !is_one_of(CAPS, cap) { fail tahlil.Failure { message: "${root.path}: `$cap` is not a capability" } } }
+    false
 }
 
 /// Whether a text is a version as Blood pins it: three plain numbers.

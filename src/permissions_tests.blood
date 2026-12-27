@@ -107,7 +107,7 @@ test "a damaged or missing older lock is an error" {
     for fields in ["caps: 1", "caps: [.Foo]", "caps: [Cap.Net]", "caps: [true]", "allow_ffi: maybe", "allow_callbacks: 1", "allow_callbacks: [\"x\"]"] {
         assert permissions(locked("a", fields)).1 == 1 && permissions("none", locked("a", fields)).1 == 1
     }
-    assert permissions("none", "", "caps: 1").1 == 1
+    assert permissions("none", "", "caps: 1").1 == 1 && permissions("none", "", "caps: [.Net, .Foo]").1 == 1
     provide { std.sys.MemFs, Unreachable } {
         std.sys.write_text("/package.blood", "Package { name: \"p\" }")?
         assert (try run(["permissions", "--since", "/no.lock", "/"])) is .Err(Failure { status: 1, .. })
