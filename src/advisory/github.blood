@@ -8,6 +8,9 @@ priv const MAX_ANSWER_LEN: u64 = 32 * 1024 * 1024
 /// A repository with more pages than this gives an error, never a part of its advisories.
 priv const MAX_REQUESTS: u64 = 50
 
+/// The end of the year 2099. A later time in an answer is not taken for one.
+priv const LAST_SECOND: u64 = 4_102_444_799
+
 /// Sends one GET request to the GitHub API.
 pub service GitHub { fn get(url: str) -> Response fails { tahlil.Failure } }
 
@@ -19,7 +22,8 @@ pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
         command.args = ["-q", "--config", "-"]
         // The folder of the project belongs to a stranger.
         command.cwd = "/"
-        let output = run(command, curl_config(url, token()?)?)?
+        let token = token()?
+        let output = run(command, curl_config(url, token)?)?
         match output.status {
             .Code(0) => {}
             .Code(63) => fail tahlil.Failure { message: "the answer of GitHub is too large" }
@@ -29,9 +33,11 @@ pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
             }
             _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped", is_general: true }
         }
-        try { parse_response(output.stdout)? } catch {
+        let response = try { parse_response(output.stdout)? } catch {
             NotHttp { .. } => fail unreadable()
         }
+        response.has_token = token != ""
+        response
     }
 }
 
@@ -125,15 +131,26 @@ pub fn fetch_advisories(repository: str) -> Listing needs { GitHub } fails { tah
 
 priv fn unreadable() -> tahlil.Failure { tahlil.Failure { message: "the answer of GitHub cannot be read" } }
 
-priv fn refused(repository: str, response: Response) -> tahlil.Failure {
+fn refused(repository: str, response: Response) -> tahlil.Failure {
     let used_up = response.header("x-ratelimit-remaining") == "0" || response.header("retry-after") != ""
     let message = if response.status == 401 { "GitHub does not accept the token in GH_TOKEN or GITHUB_TOKEN" }
         else if response.status == 429 || (response.status == 403 && used_up) {
-            "GitHub takes no more requests for now. Set GITHUB_TOKEN for a higher limit, or try again later"
+            "GitHub takes no more requests ${reset_time(response)}${if response.has_token { "" } else { ". Set GITHUB_TOKEN for a higher limit" }}"
         }
         else if response.status == 404 { "there is no repository $repository on GitHub, or it is private" }
         else { "GitHub answers with status ${response.status} for $repository" }
     tahlil.Failure { message, is_general: response.status == 401 || response.status == 429 || (response.status == 403 && used_up) }
+}
+
+/// When the limit of GitHub ends, if it says so.
+priv fn reset_time(response: Response) -> str {
+    let unknown = "for now. Try again later"
+    if response.header("x-ratelimit-remaining") != "0" { return unknown }
+    let seconds = std.num.parse_u64(response.header("x-ratelimit-reset")) ?? 0
+    if seconds == 0 || seconds > LAST_SECOND { return unknown }
+    // The next full minute, so that nobody comes too early.
+    let time = std.time.utc(std.time.Timestamp { ns: ((seconds + 59) * 1_000_000_000).to_i64() })
+    "until ${std.time.format_date(time.date)} ${std.time.format_time(time.time)[..5]} UTC"
 }
 
 /// How a commit relates to a tag of the same repository.
