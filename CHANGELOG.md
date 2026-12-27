@@ -11,5 +11,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The published security advisories about the packages in `package.lock`.
 - `tahlil permissions`: what each package may do, and as Markdown for a pull request what is new since an older
   `package.lock`.
+- `tahlil.exceptions`: accepts an advisory until a day, with a reason.
 
 [Unreleased]: https://github.com/AhmetSIRIM/tahlil/commits/main

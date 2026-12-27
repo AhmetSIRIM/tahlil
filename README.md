@@ -55,10 +55,10 @@ tahlil --blood-version 0.0.22
 
 | Status | Meaning |
 |--:|---|
-| 0 | No known vulnerability was found. The report still says if tahlil could not tell about an advisory. |
+| 0 | No known vulnerability was found, or [all are accepted](#accepting-a-vulnerability). The report still says if tahlil could not tell about an advisory. |
 | 1 | tahlil could not do its work, for example because GitHub did not answer. |
 | 2 | The command line is wrong. |
-| 3 | There is a known vulnerability. |
+| 3 | There is a known vulnerability that is not accepted. |
 
 Every status except 0 stops a CI job. GitHub allows few requests without an account, and CI machines share them, so
 give tahlil the token of the job there:
@@ -97,6 +97,27 @@ the version that you build with, so they are not repeated for these packages.
 
 If several packages share a repository, an advisory only counts for the one that it names. If it names something else,
 tahlil shows it and says so.
+
+## Accepting a vulnerability
+
+Sometimes a vulnerability does not concern you, or there is no fix yet. Then write a file `tahlil.exceptions` beside your
+`workspace.blood`, or beside `package.blood` if there is no workspace:
+
+```
+Exceptions {
+  exceptions: [
+    Exception {
+      id: "GHSA-hx98-jqvw-jc2w"
+      reason: "We never run blood check on code from others."
+      until: "2027-03-31"
+    }
+  ]
+}
+```
+
+All three fields are needed. `until` is the last day on which the exception counts, in UTC. The vulnerability stays in
+the report, with your reason, but it no longer changes the status. The report also names exceptions that have ended and
+those that fit nothing. If tahlil cannot read the file, or finds it beside another package of the project, you get an error.
 
 ## What your packages may do
 
