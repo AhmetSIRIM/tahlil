@@ -83,7 +83,8 @@ priv fn is_space(c: u32) -> bool {
     c == 0x20 || c == 0xa0 || c == 0xad || c == 0x034f || c == 0x115f || c == 0x1160 || c == 0x1680 || (c >= 0x17b4 && c <= 0x17b5)
         || (c >= 0x180b && c <= 0x180f) || (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x2800 || c == 0x3000
         || c == 0x3164 || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xffa0 || (c >= 0x1d173 && c <= 0x1d17a)
-        || (c >= 0xe0100 && c <= 0xe01ef)
+        || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3)
+        || (c >= 0xe0000 && c <= 0xe0fff)
 }
 
 priv fn read_day(text: str) -> Option<std.time.Date> {
