@@ -1,0 +1,41 @@
+{
+  "recorded": "2026-12-27T00:00:00Z",
+  "projects": [
+    {
+      "repository": "anomalyco/blood-watch",
+      "commit": "405932fd8ca80c6b254bff035e17442fb6856058",
+      "status": 3,
+      "says": "Blood 0.0.22 has ",
+      "vulnerabilities": [
+        "GHSA-6hgx-547f-566m",
+        "GHSA-6hmg-c4g4-8mvr",
+        "GHSA-fpr7-g92f-9774",
+        "GHSA-hx98-jqvw-jc2w",
+        "GHSA-jg86-mxm3-g2xj",
+        "GHSA-rwhq-j9vj-42q8",
+        "GHSA-xmp2-4vp4-q4ch"
+      ]
+    },
+    {
+      "repository": "infinitytmbots/mongo.blood",
+      "commit": "b5086f7cb907c9a9e34837adf3d44715cc49b81c",
+      "status": 0,
+      "says": "No known vulnerabilities found in Blood 0.0.23.",
+      "vulnerabilities": []
+    },
+    {
+      "repository": "AhmetSIRIM/suture",
+      "commit": "45798625e305a8330304671fa1d1c7cdc99aba1c",
+      "status": 0,
+      "says": "No known vulnerabilities found in Blood 0.0.25.",
+      "vulnerabilities": []
+    },
+    {
+      "repository": "orhun/batatui",
+      "commit": "148b86ce2f21cf4f38402358762f7bb8d625d682",
+      "status": 1,
+      "says": "does not say which Blood version it uses",
+      "vulnerabilities": []
+    }
+  ]
+}
