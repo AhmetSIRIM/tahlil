@@ -1,0 +1,63 @@
+namespace tahlil.data
+
+/// One value of a Blood data file, such as `package.blood` or `package.lock`.
+@derive(Eq, Show)
+pub enum Value {
+    Text(str)
+    /// A name such as `true`, or `.Fs` without its dot.
+    Name(str)
+    List(Vec<Value>)
+    Record(Record)
+    /// Something that is written correctly, but that no field read here may hold, such as a number.
+    Other
+}
+
+/// `Tag { name: value }`, where the tag has no leading dot.
+@derive(Eq, Show)
+pub struct Record {
+    pub tag: str
+    pub fields: Vec<Field>
+}
+
+@derive(Eq, Show)
+pub struct Field {
+    pub name: str
+    pub value: Value
+}
+
+/// A field that holds something else than it should.
+@derive(Eq, Show)
+pub struct Unexpected { pub message: str }
+
+pub fn Record.field(r: Record, name: str) -> Option<view Value> {
+    for i in 0..r.fields.len() {
+        if r.fields[i].name == name { return .Some(r.fields[i].value) }
+    }
+    .None
+}
+
+/// The text of a field, or `.None` if the field is not there.
+pub fn Record.text(r: Record, name: str) -> Option<str> fails { Unexpected } {
+    match r.field(name) {
+        .Some(.Text(text)) => .Some(text.clone())
+        .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not a plain text" }
+        .None => .None
+    }
+}
+
+/// The texts in the list of a field, or none if the field is not there.
+pub fn Record.texts(r: Record, name: str) -> Vec<str> fails { Unexpected } {
+    let out: Vec<str> = []
+    match r.field(name) {
+        .Some(.List(items)) => {
+            for item in items {
+                if item is .Text(text) { out.push(text.clone()) } else {
+                    fail Unexpected { message: "the field `$name` of ${r.tag} holds something else than plain texts" }
+                }
+            }
+        }
+        .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not a list" }
+        .None => {}
+    }
+    out
+}

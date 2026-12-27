@@ -1,0 +1,250 @@
+namespace tahlil.data
+
+/// A file that is not Blood data.
+@derive(Eq, Show)
+pub struct Damaged {
+    pub line: u64
+    pub message: str
+}
+
+/// Values inside values, so that a damaged file cannot use up the stack.
+priv const MAX_DEPTH: u64 = 64
+
+/// Fields in one record. Blood itself knows far fewer.
+priv const MAX_FIELDS: u64 = 256
+
+priv struct Reader {
+    text: str
+    at: u64
+}
+
+/// Reads a file that holds one value. Like Blood, it refuses fields that are written twice.
+pub fn parse(text: str) -> Value fails { Damaged } {
+    let r = Reader { text: text.clone(), at: 0 }
+    skip_space(mut r)
+    let value = read_value(mut r, 0)?
+    skip_space(mut r)
+    if r.at < r.text.len() { fail damaged(r, "expected the end of the file") }
+    value
+}
+
+priv fn damaged(r: Reader, message: str) -> Damaged {
+    let line: u64 = 1
+    for i in 0..std.num.min(r.at, r.text.len()) { if r.text.byte(i) == '\n' { line += 1 } }
+    Damaged { line, message: message.clone() }
+}
+
+/// The byte at a distance from the place of the reader, or 0 behind the end.
+priv fn peek(r: Reader, ahead: u64 = 0) -> u8 {
+    if r.at + ahead < r.text.len() { r.text.byte(r.at + ahead) } else { 0 }
+}
+
+/// Skips white space and comments.
+priv fn skip_space(mut r: Reader) {
+    while r.at < r.text.len() {
+        let c = peek(r)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            r.at += 1
+        } else if c == '/' && peek(r, 1) == '/' {
+            while r.at < r.text.len() && peek(r) != '\n' { r.at += 1 }
+        } else {
+            return
+        }
+    }
+}
+
+priv fn is_word_start(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn read_word(mut r: Reader) -> str fails { Damaged } {
+    if peek(r) == 'r' && peek(r, 1) == '#' && is_word_start(peek(r, 2)) { r.at += 2 }
+    let start = r.at
+    if !is_word_start(peek(r)) { fail damaged(r, "expected a name") }
+    while is_word_start(peek(r)) || is_digit(peek(r)) { r.at += 1 }
+    r.text[start..r.at].clone()
+}
+
+priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
+    if depth > MAX_DEPTH { fail damaged(r, "too many values inside each other") }
+    let c = peek(r)
+    if c == '"' {
+        if peek(r, 1) == '"' && peek(r, 2) == '"' {
+            skip_block_text(mut r)?
+            return .Other
+        }
+        return .Text(read_text(mut r)?)
+    }
+    if c == 'r' && (peek(r, 1) == '"' || (peek(r, 1) == '#' && !is_word_start(peek(r, 2)))) {
+        return .Text(read_raw_text(mut r)?)
+    }
+    if c == '[' { return .List(read_list(mut r, depth)?) }
+    if is_digit(c) || (c == '-' && is_digit(peek(r, 1))) {
+        r.at += 1
+        while is_digit(peek(r)) || is_word_start(peek(r)) || (peek(r) == '.' && is_digit(peek(r, 1))) { r.at += 1 }
+        return .Other
+    }
+    if c == '.' { r.at += 1 }
+    let tag = read_word(mut r)?
+    while peek(r) == '.' {
+        r.at += 1
+        tag.push(".")
+        tag.push(read_word(mut r)?)
+    }
+    let behind = r.at
+    skip_space(mut r)
+    if peek(r) == '{' { return .Record(Record { tag, fields: read_fields(mut r, depth)? }) }
+    r.at = behind
+    .Name(tag)
+}
+
+/// Moves behind the comma or line break that has to follow an item, unless the list ends there.
+priv fn end_item(mut r: Reader, close: u8) fails { Damaged } {
+    let start = r.at
+    skip_space(mut r)
+    if peek(r) == ',' {
+        r.at += 1
+        skip_space(mut r)
+        return
+    }
+    if peek(r) == close { return }
+    for i in start..r.at { if r.text.byte(i) == '\n' { return } }
+    fail damaged(r, "expected a comma or a new line")
+}
+
+priv fn read_list(mut r: Reader, depth: u64) -> Vec<Value> fails { Damaged } {
+    let items: Vec<Value> = []
+    r.at += 1
+    skip_space(mut r)
+    while peek(r) != ']' {
+        items.push(read_value(mut r, depth + 1)?)
+        end_item(mut r, ']')?
+    }
+    r.at += 1
+    items
+}
+
+priv fn read_fields(mut r: Reader, depth: u64) -> Vec<Field> fails { Damaged } {
+    let fields: Vec<Field> = []
+    r.at += 1
+    skip_space(mut r)
+    while peek(r) != '}' {
+        let name = read_word(mut r)?
+        for f in fields { if f.name == name { fail damaged(r, "the field `$name` is there twice") } }
+        if fields.len() == MAX_FIELDS { fail damaged(r, "too many fields") }
+        skip_space(mut r)
+        if peek(r) != ':' { fail damaged(r, "expected `:` behind `$name`") }
+        r.at += 1
+        skip_space(mut r)
+        let value = read_value(mut r, depth + 1)?
+        fields.push(Field { name, value })
+        end_item(mut r, '}')?
+    }
+    r.at += 1
+    fields
+}
+
+priv fn read_text(mut r: Reader) -> str fails { Damaged } {
+    r.at += 1
+    let out: str = ""
+    loop {
+        let start = r.at
+        while r.at < r.text.len() && !is_special(peek(r)) { r.at += 1 }
+        out.push(r.text[start..r.at])
+        if r.at >= r.text.len() || peek(r) == '\n' { fail damaged(r, "a text does not end") }
+        let c = peek(r)
+        r.at += 1
+        if c == '"' { return out }
+        if c == '$' {
+            if peek(r) != '$' { fail damaged(r, "a text with a value in it is not plain data") }
+            r.at += 1
+            out.push("$$")
+            continue
+        }
+        out.push(read_escape(mut r)?)
+    }
+}
+
+priv fn is_special(c: u8) -> bool { c == '"' || c == '\\' || c == '$' || c == '\n' }
+
+/// Reads what follows a backslash.
+priv fn read_escape(mut r: Reader) -> str fails { Damaged } {
+    let c = peek(r)
+    r.at += 1
+    match c {
+        'n' => "\n"
+        'r' => "\r"
+        't' => "\t"
+        '0' => "\0"
+        '\\' => "\\"
+        '"' => "\""
+        'u' => read_unicode(mut r)?
+        _ => fail damaged(r, "unknown escape in a text")
+    }
+}
+
+/// Reads the `{1f600}` of a `\u{1f600}`.
+priv fn read_unicode(mut r: Reader) -> str fails { Damaged } {
+    if peek(r) != '{' { fail damaged(r, "unknown escape in a text") }
+    r.at += 1
+    let code: u32 = 0
+    let digits: u64 = 0
+    while peek(r) != '}' {
+        let c = peek(r)
+        let digit = if is_digit(c) { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { fail damaged(r, "unknown escape in a text") }
+        code = code * 16 + digit.to_u32()
+        digits += 1
+        if digits > 6 { fail damaged(r, "unknown escape in a text") }
+        r.at += 1
+    }
+    r.at += 1
+    if digits == 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { fail damaged(r, "unknown escape in a text") }
+    let out: str = ""
+    std.text.push_char(mut out, std.text.Char(code))
+    out
+}
+
+/// Reads `r"..."` or `r#"..."#`, in which nothing has a special meaning.
+priv fn read_raw_text(mut r: Reader) -> str fails { Damaged } {
+    r.at += 1
+    let hashes: u64 = 0
+    while peek(r) == '#' {
+        hashes += 1
+        r.at += 1
+    }
+    if peek(r) != '"' { fail damaged(r, "expected a text") }
+    r.at += 1
+    let start = r.at
+    while r.at < r.text.len() {
+        if peek(r) == '"' {
+            let found: u64 = 0
+            while found < hashes && peek(r, 1 + found) == '#' { found += 1 }
+            if found == hashes {
+                let out = r.text[start..r.at].clone()
+                r.at += 1 + hashes
+                return out
+            }
+        }
+        r.at += 1
+    }
+    fail damaged(r, "a text does not end")
+}
+
+priv fn skip_block_text(mut r: Reader) fails { Damaged } {
+    r.at += 3
+    while r.at < r.text.len() {
+        if peek(r) == '\\' {
+            r.at += 2
+        } else if peek(r) == '"' && peek(r, 1) == '"' && peek(r, 2) == '"' {
+            r.at += 3
+            return
+        } else {
+            r.at += 1
+        }
+    }
+    r.at = r.text.len()
+    fail damaged(r, "a text does not end")
+}
