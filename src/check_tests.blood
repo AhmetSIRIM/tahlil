@@ -128,7 +128,7 @@ test "a version inside a tag is compared as well" {
     for (tag, open) in [("b-v0.5.0", true), ("b/v0.5.0", true), ("b@0.5.0", true), ("b_0.5.0", true), ("my-b-0.5.0-rc.1", true), ("b-v1.0.0", false), ("b/v1.2.0", false), ("nightly", false),
         ("V0.5.0", true), ("b-V0.5.0", true), ("b0.5.0", true), ("b-version0.5.0", true), ("bü0.5.0", true), ("b2-v1.2.0", false), ("ui.app-1.2.0", false),
         ("b-2.0.0-c-0.5.0", true), ("b-v2.0.0-v0.5.0", true), ("b-0.5.0-2.0.0", true), ("b-2.0.0+c-0.5.0", true), ("b-0.5-c-2.0.0", true),
-        ("b-v0.5", true), ("b-v0", true), ("b-v1-beta", true), ("b20.5.0", true), ("b2v1.2.0", false), ("b-v0.5.0.1", true), ("b-v0.05.0", true), ("b-v0.5.0_1", true), ("b-v0.5.0+build_5", true), ("b-v0.5.0-rc", true)] {
+        ("b-v0.5", true), ("b-v0", true), ("b-v1-beta", true), ("b20.5.0", true), ("b2v1.2.0", false), ("V1.2.0", false), ("bv20.5.0", true), ("bü20.5.0", true), ("büv20.5.0", true), ("bü-1.2.0", false), ("b-v0.5.0.1", true), ("b-v0.05.0", true), ("b-v0.5.0_1", true), ("b-v0.5.0+build_5", true), ("b-v0.5.0-rc", true)] {
         let lock = "Lock { deps: [${dep("b", "https://github.com/o/r", "ref: \"refs/tags/$tag\", path: \"b\"")}] }"
         let (report, status, _) = looked_at(lock, known, [("v1.0.0", "ahead")])
         assert status == 0 && report.contains("Maybe in:  b at commit 80dccb9. ") == open

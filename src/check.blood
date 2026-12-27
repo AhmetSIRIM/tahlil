@@ -201,7 +201,7 @@ priv fn version_in(tag: str) -> str {
     let start = tag.len()
     while start > 0 && (is_digit(tag, start - 1) || tag.byte(start - 1) == dot) { start -= 1 }
     // `http20.5.0` can be `http` at 20.5.0 or `http2` at 0.5.0.
-    if start > 0 && start < tag.len() && std.text.is_ascii_alpha(tag.byte(start - 1)) && !ends_in_v(tag[..start]) { return tag.clone() }
+    if start > 0 && start < tag.len() && is_letter(tag, start - 1) && !ends_in_v(tag[..start]) { return tag.clone() }
     let has_digit = false
     for i in 0..start {
         if !is_digit(tag, i) { continue }
@@ -217,8 +217,11 @@ priv fn version_in(tag: str) -> str {
 /// Whether a text ends in a `v` that is not the end of a word.
 priv fn ends_in_v(text: str) -> bool {
     let at = text.len() - 1
-    std.text.ascii_lower_str(text[at..].clone()) == "v" && (at == 0 || !std.text.is_ascii_alpha(text.byte(at - 1)))
+    (text.ends_with("v") || text.ends_with("V")) && (at == 0 || !is_letter(text, at - 1))
 }
+
+/// Every character outside of ASCII counts as a letter.
+priv fn is_letter(text: str, at: u64) -> bool { std.text.is_ascii_alpha(text.byte(at)) || text.byte(at) >= 0x80 }
 
 priv fn is_digit(text: str, at: u64) -> bool { std.text.is_ascii_digit(text.byte(at)) }
 
