@@ -22,8 +22,12 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
     loop {
         if read_manifest(at, "workspace.blood")? is .Some(workspace) {
             if package is .Some(found) {
-                let members = checked_members(workspace)?
-                if !is_member(at, members, std.path.relative(at, found.folder)) { return alone(found)? }
+                let members = tahlil.project.texts(workspace, "members")?
+                if !is_member(at, members, std.path.relative(at, found.folder)) {
+                    let why = refusal(workspace.manifest)
+                    if why != "" { fail tahlil.Failure { message: "${workspace.path}: $why" } }
+                    return alone(found)?
+                }
             }
             return workspace.clone()
         }
@@ -36,26 +40,6 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
         .Some(found) => alone(found)?
         .None => fail tahlil.Failure { message: "$folder: no package.blood or workspace.blood here or in a folder above" }
     }
-}
-
-/// The members of a workspace. Blood stays with a workspace that it cannot read, so only one that is written correctly
-/// may leave a package out.
-priv fn checked_members(workspace: Root) -> Vec<str> needs { std.sys.Fs } fails { tahlil.Failure } {
-    let path = workspace.path.clone()
-    for f in workspace.manifest.fields {
-        match f.name {
-            "members" | "default" | "toolchain" => {}
-            "grants" => if !(f.value is .List(_)) { fail tahlil.Failure { message: "$path: the field `grants` is not a list" } }
-            _ => fail tahlil.Failure { message: "$path: a Workspace has no field `${f.name}`" }
-        }
-    }
-    if workspace.manifest.field("members") is .None { fail tahlil.Failure { message: "$path: a Workspace needs `members`" } }
-    let _ = workspace.toolchain()?
-    let members = tahlil.project.texts(workspace, "members")?
-    for name in tahlil.project.texts(workspace, "default")? {
-        if !is_member(workspace.folder, members, name) { fail tahlil.Failure { message: "$path: `$name` in `default` is not a member" } }
-    }
-    members
 }
 
 /// A package that no workspace includes. Blood refuses one with source code in a `workspace.blood` beside it.

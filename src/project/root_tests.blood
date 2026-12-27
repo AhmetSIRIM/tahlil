@@ -63,7 +63,26 @@ test "a workspace that Blood refuses never leaves a package out" {
             "Workspace {}", "Workspace { toolchain: \"0.0.22\" }", "Workspace { member: [\"app\"] }", "Workspace { members: [], x: 1 }",
             "Workspace { members: \"ok\" }", "Workspace { members: [1] }", "Workspace { members: [], toolchain: \"new\" }",
             "Workspace { members: [], toolchain: 1 }", "Workspace { members: [], grants: 7 }", "Workspace { members: [\"ok\"], default: [\"app\"] }",
-            "Workspace\n{ members: [] }",
+            "Workspace\n{ members: [] }", "Workspace { members: [\".\"], default: [\"\"] }", "Workspace { members: [\"ok/**\"], default: [\"ok\"] }",
+            "Workspace { members: [\"ok\"] }\n/// end", "Workspace { members: [\"ok\"] /// x\n}", "Workspace {/// x\n members: [\"ok\"] }",
+            "Workspace { members: [\"ok\"], grants: [1] }",
+            "Workspace { members: [\"ok\"], grants: [x] }",
+            "Workspace { members: [\"ok\"], grants: [Grant {}] }",
+            "Workspace { members: [\"ok\"], grants: [Dep {}] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\"], caps: [.Net] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"a\"], caps: [.Net] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"\"], caps: [.Net] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Nope] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [\"Net\"] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: .Net }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: 1 }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: .true }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net], x: 1 }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net], allow_callbacks: [\"c\"] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: true, allow_callbacks: [\"1c\"] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], allow_ffi: true, allow_callbacks: [\"main\"] }] }",
+            "Workspace { members: [\"ok\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net] }, Grant { via: [\"c\", \"b\"], caps: [.Fs] }] }",
         ] {
             put("/w/workspace.blood", text)?
             if (try find_root("/w/app")).is_ok() { accepted.push(text.clone()) }
@@ -71,6 +90,17 @@ test "a workspace that Blood refuses never leaves a package out" {
         assert accepted == []
         put("/w/workspace.blood", "Workspace { members: [\"ok\"], default: [\"ok\"], grants: [], toolchain: \"0.0.22\" }")?
         assert found("/w/app") == "/w/app/package.blood"
+        put("/w/workspace.blood", "/// a\n// b\n/// c\nWorkspace {\n /// d\n members: [\"ok/*\", \"./ok\"], default: [\"ok/a\", \"ok/\"], grants: [Grant { via: [\"a\", \"b\"], caps: [.Net, Fs] }, Grant { via: [\"a\", \"c\"], allow_ffi: true, allow_callbacks: [\"_c1\"] }] } // e")?
+        assert found("/w/app") == "/w/app/package.blood"
+    }
+}
+
+test "a workspace cannot ask for endless work" {
+    provide { std.sys.MemFs } {
+        put("/w/app/package.blood", "Package { name: \"p\" }")?
+        let many = "\"dd\", ".repeat(1001)
+        put("/w/workspace.blood", "Workspace { members: [$many], default: [$many] }")?
+        assert found("/w/app") == "/w/workspace.blood: too many `members` and `default` folders"
     }
 }
 
@@ -110,6 +140,11 @@ test "a file system that ignores case makes one folder of two names" {
         assert !is_member(top, ["link"], "app") && !is_member(top, ["link/*"], "app/a")
         let same = (try std.sys.Fs.stat("$top/App")).is_ok()
         assert is_member(top, ["App"], "app") == same
+        // Blood compares the names in `default` only as text.
+        std.sys.write_text("$top/workspace.blood", "Workspace { members: [\"app\"], default: [\"App\"] }")?
+        std.sys.Fs.make_dir_all("$top/b")?
+        std.sys.write_text("$top/b/package.blood", "Package { name: \"b\" }")?
+        assert found("$top/b").contains("`App` in `default` is not a member")
         assert is_member(top, ["App/*"], "app/a") == same
         assert !is_member(top, ["other"], "app")
     }

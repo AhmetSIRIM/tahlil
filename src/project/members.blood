@@ -11,18 +11,48 @@ pub fn is_member(top: str, members: Vec<str>, folder: str) -> bool needs { std.s
     if !is_usable(folder) { return false }
     let path = steps(folder)
     for member in members {
-        if !is_usable(member) { continue }
-        let (reach, base): (Reach, Vec<str>) = if member == "**" { (.Descendants, []) }
-            else if member.ends_with("/**") { (.Descendants, steps(member[..member.len() - 3].clone())) }
-            else if member.ends_with("/*") { (.Children, steps(member[..member.len() - 2].clone())) }
-            else { (.Itself, steps(member)) }
-        if path.len() < base.len() { continue }
-        let below = path.len() - base.len()
-        let fits = match reach { .Itself => below == 0, .Children => below == 1, .Descendants => below > 0 }
-        if !fits || has_hidden(path, base.len()) { continue }
-        if is_same_folder(top, base, [path[i].clone() for i in 0..base.len()]) { return true }
+        let len = base_len(member, path)
+        if len is .Some(n) && is_same_folder(top, base_of(member), [path[i].clone() for i in 0..n]) { return true }
     }
     false
+}
+
+/// The same question, answered only by the names. Blood reads `default` in this way.
+pub fn is_named(members: Vec<str>, folder: str) -> bool {
+    if !is_usable(folder) { return false }
+    let path = steps(folder)
+    for member in members {
+        if base_len(member, path) is .Some(n) {
+            let base = base_of(member)
+            let same = true
+            for i in 0..n { if base[i] != path[i] { same = false } }
+            if same { return true }
+        }
+    }
+    false
+}
+
+/// How many steps of a path have to be the base of a member, or `.None` if the member cannot include it.
+priv fn base_len(member: str, path: Vec<str>) -> Option<u64> {
+    if !is_usable(member) { return .None }
+    let len = base_of(member).len()
+    if path.len() < len || has_hidden(path, len) { return .None }
+    let below = path.len() - len
+    let fits = match reach_of(member) { .Itself => below == 0, .Children => below == 1, .Descendants => below > 0 }
+    if fits { .Some(len) } else { .None }
+}
+
+priv fn reach_of(member: str) -> Reach {
+    if member == "**" || member.ends_with("/**") { .Descendants } else if member.ends_with("/*") { .Children } else { .Itself }
+}
+
+/// The steps of a member without its wildcard.
+priv fn base_of(member: str) -> Vec<str> {
+    match reach_of(member) {
+        .Itself => steps(member)
+        .Children => steps(member[..member.len() - 2].clone())
+        .Descendants => if member == "**" { [] } else { steps(member[..member.len() - 3].clone()) }
+    }
 }
 
 /// Blood ignores members that lead out of the workspace or into its own `.blood` folder.
