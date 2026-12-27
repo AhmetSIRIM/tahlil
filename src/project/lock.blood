@@ -70,6 +70,7 @@ pub fn read_lock(lock: tahlil.data.Record) -> Vec<Package> fails { tahlil.data.U
     }
     for record in lock.records("deps")? {
         for name in record.texts("deps")? {
+            if !is_package_name(name) { fail tahlil.data.Unexpected { message: "`${record.text("name")? ?? ""}` needs a package without a correct name" } }
             if !names.contains_str(name) { fail tahlil.data.Unexpected { message: "`$name` is missing, but another package needs it" } }
             if !record.flag("test_only")? && for_tests.contains_str(name) { fail tahlil.data.Unexpected { message: "`$name` is only for tests, but another package needs it" } }
         }

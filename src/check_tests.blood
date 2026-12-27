@@ -323,6 +323,13 @@ test "a damaged lock is an error" {
     }
 }
 
+test "a long or strange name of a needed package is not printed" {
+    for name in ["x".repeat(201), "a\\nb", ""] {
+        let (message, status, _) = looked_at("Lock { deps: [${dep("a", "", "deps: [\"$name\"]")}] }", [NONE])
+        assert status == 1 && message == "/p/package.lock: `a` needs a package without a correct name"
+    }
+}
+
 test "a tag without a commit proves nothing" {
     let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v1.3.0\", rev: \"v1.3.0\"")}] }"
     let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")], [("v1.3.0", "identical")])
