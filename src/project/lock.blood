@@ -30,12 +30,6 @@ pub struct Package {
     pub rights: Rights
 }
 
-/// The version of the tag, or the start of the commit. Never a text that somebody could have made up.
-pub fn Package.version_text(p: Package) -> str {
-    if tahlil.advisory.parse_version(p.tag) is .Some { return if p.tag.starts_with("v") { p.tag[1..].clone() } else { p.tag.clone() } }
-    if p.commit != "" { "commit ${p.commit[..7]}" } else { "without a version" }
-}
-
 /// Whether two locked packages come from the same folder of the same repository.
 pub fn Package.has_same_source(p: Package, other: Package) -> bool {
     p.path == other.path && p.repository == other.repository && (p.repository != "" || p.url == other.url)

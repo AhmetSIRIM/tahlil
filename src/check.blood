@@ -275,9 +275,7 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
     let tags = tags_of_commits(packages)
     for p in packages {
         if p.repository == "" { elsewhere.push(p.name.clone()); continue }
-        let tag = p.tag.clone()
-        let is_lent = false
-        if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone(); is_lent = true }
+        let (tag, is_lent) = tag_of(p, tags)
         let version = tahlil.advisory.parse_version(tag)
         // An empty tag from another package stands for several different ones.
         let tag_version = if is_lent && tag == "" { "several" } else { version_in(tag) }
@@ -307,9 +305,33 @@ priv fn tags_of_commits(packages: Vec<tahlil.project.Package>) -> Map<str, str> 
     let out = Map.new<str, str>()
     for p in packages {
         if p.commit == "" || p.tag == "" { continue }
-        let key = "${p.repository} ${p.commit}"
+        let key = commit_key(p)
         let same = if (try out.get(key)) is .Ok(known) { known == p.tag } else { true }
         out.insert(key, if same { p.tag.clone() } else { "" })
+    }
+    out
+}
+
+/// A commit in a repository. An address outside of GitHub gets a sign in front that no repository begins with, because
+/// `o/r` can be such an address, too.
+priv fn commit_key(p: tahlil.project.Package) -> str { "${if p.repository != "" { p.repository.clone() } else { "?${p.url}" }} ${p.commit}" }
+
+/// The tag that a package goes by, and whether it comes from another package.
+priv fn tag_of(p: tahlil.project.Package, tags: Map<str, str>) -> (str, bool) {
+    if p.ref == "" && (try tags.get(commit_key(p))) is .Ok(known) { return (known.clone(), true) }
+    (p.tag.clone(), false)
+}
+
+/// The version of each package for a reader: that of its tag, or the start of the commit. Never a text that somebody
+/// could have made up.
+pub fn versions_of(packages: Vec<tahlil.project.Package>) -> Vec<str> {
+    let tags = tags_of_commits(packages)
+    let out: Vec<str> = []
+    for p in packages {
+        let tag = tag_of(p, tags).0
+        out.push(if tahlil.advisory.parse_version(tag) is .Some { if tag.starts_with("v") { tag[1..].clone() } else { tag } }
+            else if p.commit != "" { "commit ${p.commit[..7]}" }
+            else { "without a version" })
     }
     out
 }

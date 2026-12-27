@@ -29,14 +29,14 @@ priv fn permissions(now: str, before: str = "", manifest: str = "caps: []") -> (
 }
 
 test "lists what each package may do" {
-    let lock = "${locked("http", "ref: \"refs/tags/v1.2.0\", caps: [.Net, .Fs, .Net]")}${locked("sqlite", "allow_ffi: true, test_only: true")}${locked("plain", "caps: []")}"
+    let lock = "${locked("http", "url: \"https://github.com/o/http\", ref: \"refs/tags/v1.2.0\", caps: [.Net, .Fs, .Net]")}${locked("sqlite", "allow_ffi: true, test_only: true")}${locked("plain", "caps: []")}${locked("tested", "path: \"t\", test_only: true")}"
     let (report, status) = permissions(lock)
     assert status == 0
-    assert report.starts_with("http 1.2.0\n    Net, Fs\nsqlite commit 80dccb9 (only in tests)\n    C code\nplain commit 80dccb9\n    nothing on its own\n")
+    assert report.starts_with("sqlite commit 80dccb9 (only in tests)\n    C code\nhttp 1.2.0\n    Net, Fs\nNothing on their own: plain, tested (only in tests)\n\n")
     assert report.contains("the packages of the project itself are not in it") && !report.contains("have no `caps`")
     assert permissions(lock, "", "version: \"1.0.0\"").0.ends_with("have no `caps`, so they may do everything:\n    p\n")
     assert permissions(lock, locked("http", ""), "version: \"1.0.0\"").0.ends_with("have no `caps`, so they may do everything: `p`\n")
-    assert permissions(locked("a", "ref: \"refs/tags/v1 (only in tests)\"")).0.starts_with("a commit 80dccb9\n")
+    assert permissions(locked("a", "caps: [.Net], ref: \"refs/tags/v1 (only in tests)\"")).0.starts_with("a commit 80dccb9\n")
     assert permissions("none").0.starts_with("The project has no packages from outside.\n")
 }
 
@@ -54,8 +54,8 @@ test "a folder in the place of a lock is an error" {
 
 test "names the version and accepts callbacks of C code" {
     assert permissions(locked("a", "ref: \"refs/tags/1.2.0\", allow_ffi: true, allow_callbacks: [\"on_row\"]")).0.starts_with("a 1.2.0\n    C code\n")
-    assert permissions(locked("a", "rev: \"main\"").replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\", ", "")).0.starts_with("a without a version\n")
-    let long = permissions(locked("a".repeat(150), "ref: \"refs/tags/v1.0.0-${"b".repeat(300)}\"")).0
+    assert permissions(locked("a", "caps: [.Net], rev: \"main\"").replace("commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\", ", "")).0.starts_with("a without a version\n")
+    let long = permissions(locked("a".repeat(150), "caps: [.Net], ref: \"refs/tags/v1.0.0-${"b".repeat(300)}\"")).0
     assert long.starts_with("${"a".repeat(128)}... 1.0.0-${"b".repeat(122)}...\n")
 }
 
@@ -66,17 +66,51 @@ test "knows every capability of Blood" {
     assert status == 0 && report.starts_with("a commit 80dccb9\n    $all\n") && !report.contains("have no `caps`")
 }
 
+test "a package without a tag has the version that the search for vulnerabilities uses" {
+    let http = locked("http", "caps: [.Net], ref: \"refs/tags/v0.0.24\"")
+    let tls = locked("tls", "caps: [.Net]")
+    assert permissions("$http$tls").0.starts_with("http 0.0.24\n    Net\ntls 0.0.24\n    Net\n\n")
+    let newer = "$http$tls".replace("0.0.24", "0.0.25").replace("80dccb9", "90dccb9").replace("[.Net]", "[.Net, .Fs]")
+    assert permissions(newer, "$http$tls").0.contains("| `tls` | `0.0.24` to `0.0.25` | `Fs` |")
+    // Another address or another tag on the commit says nothing about it.
+    for other in ["url: \"https://gitlab.com/o/r\"", "url: \"https://github.com/o/x\""] {
+        assert permissions("$http${locked("tls", "caps: [.Net], $other")}").0.contains("tls commit 80dccb9\n")
+    }
+    assert permissions("$http$tls${locked("c", "ref: \"refs/tags/v0.0.23\"")}").0.contains("tls commit 80dccb9\n")
+    let elsewhere = "$http$tls".replace("url: \"https://github.com", "url: \"https://gitlab.com")
+    assert permissions(elsewhere).0.contains("tls 0.0.24\n")
+    let apart = "$http${locked("tls", "caps: [.Net], url: \"https://gitlab.com/x/y\"")}".replace("https://github.com", "https://gitlab.com")
+    assert permissions(apart).0.contains("tls commit 80dccb9\n")
+    // `o/r` alone is not an address on GitHub.
+    assert permissions("$http${locked("x", "caps: [.Net], url: \"o/r\"")}").0.contains("x commit 80dccb9\n")
+    assert permissions("$http${locked("tls", "caps: [.Net], url: \"git@github.com:O/r.git\"")}").0.contains("tls 0.0.24\n")
+}
+
 test "shows only the permissions that are new" {
     let before = "${locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Fs, .Env]")}${locked("b", "caps: [.Net]")}${locked("gone", "caps: [.Net]")}"
     let now = "${locked("a", "ref: \"refs/tags/v1.1.0\", caps: [.Net, .Fs], allow_ffi: true")}${locked("b", "caps: [.Net]")}${locked("c", "caps: [.Tty]")}${locked("d", "")}"
     let (report, status) = permissions(now, before)
     assert status == 0
-    assert report.starts_with("### New permissions\n\n| Package | Version | New |\n|---|---|---|\n| `a` | `1.0.0` to `1.1.0` | `C code`, `Net` |\n| `c` | new, `commit 80dccb9` | `Tty` |\n\n")
+    assert report.starts_with("### New permissions\n\n| Package | Version | New |\n|---|---|---|\n| `a` | `1.0.0` to `1.1.0` | `C code`, `Net` |\n| `c` | new, `1.1.0` | `Tty` |\n\n")
     assert permissions(before, now).0.contains("| `Env` |")
     for (older, newer) in [(now.clone(), now.clone()), (before.clone(), "none")] {
         let (same, code) = permissions(newer, older)
         assert code == 0 && same.starts_with("No package in package.lock asks for new permissions.\n\nC code can do everything")
     }
+    let two = "${locked("p", "ref: \"refs/tags/v1.0.0\"")}${locked("q", "ref: \"refs/tags/v4.0.0\", caps: [.Fs]")}"
+    assert permissions(two.replace("v4.0.0", "v5.0.0").replace("[.Fs]", "[.Fs, .Net]"), two).0.contains("| `q` | `4.0.0` to `5.0.0` | `Net` |")
+    // The same commit with a version on one side only.
+    let (tagged, plain) = (locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Net]"), locked("a", "caps: [.Net]"))
+    assert permissions(tagged, plain.replace("[.Net]", "[]")).0.contains("| `a` | `1.0.0` | `Net` |")
+    assert permissions(plain, tagged.replace("[.Net]", "[]")).0.contains("| `a` | `commit 80dccb9` | `Net` |")
+    let branch = locked("a", "ref: \"refs/heads/main\", caps: []")
+    assert permissions(tagged, branch).0.contains("| `a` | `1.0.0` | `Net` |")
+    let other = plain.replace("80dccb9", "90dccb9").replace("[.Net]", "[]")
+    assert permissions(tagged, other).0.contains("| `a` | `commit 90dccb9` to `1.0.0` | `Net` |")
+    assert permissions(plain, other).0.contains("| `a` | `commit 90dccb9` to `commit 80dccb9` | `Net` |")
+    // Somebody moved the tag.
+    let moved = tagged.replace("80dccb9", "90dccb9").replace("[.Net]", "[]")
+    assert permissions(tagged, moved).0.contains("| `a` | the same tag on another commit, `1.0.0` | `Net` |")
     // The version is the same, and only the permission is new.
     let (again, _) = permissions(locked("b", "caps: [.Net, .Fs]"), before)
     assert again.contains("| `b` | `commit 80dccb9` | `Fs` |\n") && again.contains("C code can do everything")
