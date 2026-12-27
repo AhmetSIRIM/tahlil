@@ -14,32 +14,116 @@ priv enum Comparison { Less, LessEqual, Equal, Greater, GreaterEqual }
 
 /// Compares a version with a range as GitHub advisories write it, such as `>= 0.0.16, <= 0.0.22`. Unlike a
 /// requirement in a manifest, such a range includes pre-releases: `< 1.2.0` holds for `1.2.0-rc.1`.
+///
+/// Only one limit, or a lower and an upper one, has a sure meaning. In a longer list, people use the comma for "and"
+/// as well as for "or", so such a list only counts if both give the same answer.
 pub fn match_range(range: str, version: semver.Version) -> Match {
-    if range.trim() == "" { return .Unclear }
-    let inside = true
+    let limits: Vec<Limit> = []
     for part in range.split(",") {
-        let .Some(holds) = holds_for(part.trim(), version) else { return .Unclear }
-        if !holds { inside = false }
+        let .Some(limit) = parse_limit(part.trim()) else { return .Unclear }
+        limits.push(limit)
     }
-    if inside { .Inside } else { .Outside }
+    for limit in limits { if is_puzzling(version, limit.version) { return .Unclear } }
+    let held: u64 = 0
+    for limit in limits { if limit.holds_for(version) { held += 1 } }
+    if held == limits.len() { return .Inside }
+    if limits.len() == 1 || is_span(limits) { return .Outside }
+    if limits.len() == 2 && has_both_ends(limits) { return .Unclear }
+    if limits.len() == 2 && is_between(version, limits[0].version, limits[1].version) { return .Unclear }
+    if held == 0 { .Outside } else { .Unclear }
 }
 
-priv fn holds_for(part: str, version: semver.Version) -> Option<bool> {
+/// Two versions can be a list, or the first and the last one with the vulnerability.
+priv fn is_between(version: semver.Version, a: semver.Version, b: semver.Version) -> bool {
+    let first = version.cmp_precedence(a)
+    first == b.cmp_precedence(version)
+}
+
+/// Whether two pre-releases of the same version cannot be put in order. `rc10` comes before `rc2` by the rules, because
+/// only a dot makes the number count, but people mean it the other way round.
+priv fn is_puzzling(a: semver.Version, b: semver.Version) -> bool {
+    if a.major != b.major || a.minor != b.minor || a.patch != b.patch { return false }
+    let (first, second) = (pre_release_of(a), pre_release_of(b))
+    first != "" && second != "" && first != second && (has_glued_number(first) || has_glued_number(second))
+}
+
+priv fn pre_release_of(version: semver.Version) -> str {
+    let text = "$version"
+    if (try text.find("-")) is .Ok(at) { text[at + 1..].clone() } else { "" }
+}
+
+/// Whether a number follows a letter without a dot, as in `rc1`.
+priv fn has_glued_number(text: str) -> bool {
+    for i in 1..text.len() {
+        let is_digit = text.byte(i) >= '0' && text.byte(i) <= '9'
+        if is_digit && text.byte(i - 1) != '.' && (text.byte(i - 1) < '0' || text.byte(i - 1) > '9') { return true }
+    }
+    false
+}
+
+priv struct Limit {
+    comparison: Comparison
+    version: semver.Version
+}
+
+priv fn Limit.is_lower(limit: Limit) -> bool { limit.comparison is .Greater | .GreaterEqual }
+
+priv fn Limit.is_upper(limit: Limit) -> bool { limit.comparison is .Less | .LessEqual }
+
+priv fn has_both_ends(limits: Vec<Limit>) -> bool {
+    limits.len() == 2 && ((limits[0].is_lower() && limits[1].is_upper()) || (limits[0].is_upper() && limits[1].is_lower()))
+}
+
+/// Whether the limits are a lower and an upper one with something between them.
+priv fn is_span(limits: Vec<Limit>) -> bool {
+    if !has_both_ends(limits) { return false }
+    let (lower, upper) = if limits[0].is_lower() { (limits[0].clone(), limits[1].clone()) } else { (limits[1].clone(), limits[0].clone()) }
+    match lower.version.cmp_precedence(upper.version) {
+        .Less => true
+        .Equal => lower.comparison is .GreaterEqual && upper.comparison is .LessEqual
+        .Greater => false
+    }
+}
+
+priv fn parse_limit(part: str) -> Option<Limit> {
     let (comparison, len): (Comparison, u64) = if part.starts_with("<=") { (.LessEqual, 2) }
         else if part.starts_with(">=") { (.GreaterEqual, 2) }
         else if part.starts_with("<") { (.Less, 1) }
         else if part.starts_with(">") { (.Greater, 1) }
         else if part.starts_with("=") { (.Equal, 1) }
         else { (.Equal, 0) }
-    let .Some(limit) = parse_version(part[len..].trim()) else { return .None }
-    let order = version.cmp_precedence(limit)
-    .Some(match comparison {
+    let text = part[len..].trim()
+    // `1.0.0-1.2.0` is meant as a range, but it is also a valid pre-release. `-linux` and
+    // `-p1` are not in front of a version either. So only the usual names count.
+    if text.contains("+") { return .None }
+    if (try text.find("-")) is .Ok(at) {
+        if len == 0 || !is_pre_release(text[at + 1..].clone()) { return .None }
+    }
+    let .Some(version) = parse_version(text) else { return .None }
+    .Some(Limit { comparison, version })
+}
+
+/// Whether a suffix is one of the usual names for a pre-release, with nothing but a number behind it.
+priv fn is_pre_release(suffix: str) -> bool {
+    for name in ["alpha", "beta", "rc", "preview", "pre", "dev"] {
+        if !suffix.starts_with(name) { continue }
+        let rest = suffix[name.len()..]
+        let is_number = true
+        for i in 0..rest.len() { if rest.byte(i) != '.' && (rest.byte(i) < '0' || rest.byte(i) > '9') { is_number = false } }
+        if is_number { return true }
+    }
+    false
+}
+
+priv fn Limit.holds_for(limit: Limit, version: semver.Version) -> bool {
+    let order = version.cmp_precedence(limit.version)
+    match limit.comparison {
         .Less => order is .Less
         .LessEqual => !(order is .Greater)
         .Equal => order is .Equal
         .Greater => order is .Greater
         .GreaterEqual => !(order is .Less)
-    })
+    }
 }
 
 /// Reads a version. A `v` in front is fine. Shorter forms such as `1.2` are not, because `<= 1.2` may or may not

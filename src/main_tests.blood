@@ -62,6 +62,18 @@ test "an advisory that cannot be compared is not a clean result" {
     assert both.contains("Blood 0.0.22 has 1 known vulnerability.\ntahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability more.\n")
 }
 
+test "an advisory without versions is not a clean result" {
+    let (report, status) = ran(["/p"], 200, "[{\"ghsa_id\":\"GHSA-aaaa-aaaa-1111\",\"state\":\"published\",\"summary\":\"s\"}]")
+    assert status == 3
+    assert report.contains("tahlil cannot tell whether Blood 0.0.22 has 1 known vulnerability.\n")
+}
+
+test "advisories that do not count are mentioned" {
+    let (report, status) = ran(["/p"], 200, LINES.replace("published", "closed"))
+    assert status == 0
+    assert report.starts_with("No known vulnerabilities found in Blood 0.0.22.\nNot counted: 2 advisories that are withdrawn, closed or not published yet.\n")
+}
+
 test "without an answer there is no result" {
     assert ran(["/p"], 500, "") == ("GitHub answers with status 500 for anomalyco/blood", 1)
     assert ran(["/free"], 200, "[]").0.starts_with("/free/package.blood does not say which Blood version it uses.")
@@ -72,6 +84,11 @@ test "without an answer there is no result" {
 test "a wrong command line ends with status 2" {
     for line in ["--unknown", "a b", "", "--blood-version", "--blood-version new"] { assert ran(line.split(" "), 200, "[]").1 == 2 }
     assert ran(["--help"], 500, "").1 == 0 && ran(["--version"], 500, "") == ("tahlil $VERSION\n", 0)
+}
+
+test "no text of an advisory reaches the terminal as it is" {
+    let (report, _) = ran(["/p"], 200, LINES.replace("0.0.23", "0.0.23\\u001b[2J").replace("\"summary\":\"", "\"summary\":\"\\u001b[2J"))
+    assert report.contains("0.0.23?[2J") && !report.contains("\u{1b}")
 }
 
 test "text from strangers cannot steer a terminal" {

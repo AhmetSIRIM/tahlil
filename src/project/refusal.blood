@@ -1,0 +1,85 @@
+namespace tahlil.project
+
+/// More bytes to compare than this only happen in files that want to waste time.
+priv const MAX_COMPARED: u64 = 5_000_000
+
+priv const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
+
+/// Names that no callback may have, because C or Blood uses them.
+priv const TAKEN_NAMES: [str; 3] = ["main", "environ", "memory"]
+
+/// Why Blood would refuse a workspace, or an empty text. Blood stays with a workspace that it refuses, so only a
+/// correct one may leave a package out.
+pub fn refusal(workspace: tahlil.data.Record) -> str {
+    try {
+        for f in workspace.fields {
+            if !is_one_of(["members", "default", "grants", "toolchain"], f.name) { return "a Workspace has no field `${f.name}`" }
+        }
+        if workspace.field("members") is .None { return "a Workspace needs `members`" }
+        let members = workspace.texts("members")?
+        let named = workspace.texts("default")?
+        if size(members) * named.len() + size(named) * members.len() > MAX_COMPARED { return "too many `members` and `default` folders" }
+        for name in named { if name == "" || !is_named(members, name) { return "`$name` in `default` is not a member" } }
+        let version = workspace.text("toolchain")? ?? "0.0.0"
+        if !is_version(version) { return "`$version` is not a Blood version such as 0.0.25" }
+        grants_refusal(workspace)?
+    } catch { tahlil.data.Unexpected { message } => message }
+}
+
+/// The number of bytes, and one more for each text.
+priv fn size(texts: Vec<str>) -> u64 {
+    let out: u64 = 0
+    for text in texts { out += text.len() + 1 }
+    out
+}
+
+priv fn grants_refusal(workspace: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
+    let approved = Set.new<str>()
+    match workspace.field("grants") {
+        .None => {}
+        .Some(.List(grants)) => {
+            for grant in grants {
+                let .Record(record) = grant else { return "`grants` holds something else than a Grant" }
+                let why = grant_refusal(record)?
+                if why != "" { return why }
+                let via = record.texts("via")?
+                if !approved.insert_str_view(via[via.len() - 1]) { return "`grants` names `${via[via.len() - 1]}` twice" }
+            }
+        }
+        .Some(_) => return "the field `grants` is not a list"
+    }
+    ""
+}
+
+priv fn grant_refusal(grant: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
+    if grant.tag != "Grant" { return "`grants` holds something else than a Grant" }
+    for f in grant.fields {
+        if !is_one_of(["via", "caps", "allow_ffi", "allow_callbacks"], f.name) { return "a Grant has no field `${f.name}`" }
+    }
+    let via = grant.texts("via")?
+    let names = Set.new<str>()
+    for name in via { if name == "" || !names.insert_str_view(name) { return "`via` has to name each package once" } }
+    if via.len() < 2 { return "`via` needs at least two packages" }
+    let caps = grant.names("caps")?
+    for cap in caps { if !is_one_of(CAPS, cap) { return "`$cap` is not a capability" } }
+    let allows_c = grant.flag("allow_ffi")?
+    let callbacks = grant.texts("allow_callbacks")?
+    for name in callbacks { if !is_c_name(name) { return "`$name` cannot be the name of a callback" } }
+    if !allows_c && !callbacks.is_empty() { return "`allow_callbacks` needs `allow_ffi: true`" }
+    if !allows_c && caps.is_empty() { return "a Grant has to approve something" }
+    ""
+}
+
+priv fn is_one_of(words: [str], word: str) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+priv fn is_c_name(name: str) -> bool {
+    if name == "" || (name.byte(0) >= '0' && name.byte(0) <= '9') || name.starts_with("__blood_") || is_one_of(TAKEN_NAMES, name) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    true
+}

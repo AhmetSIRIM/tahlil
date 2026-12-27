@@ -61,3 +61,30 @@ pub fn Record.texts(r: Record, name: str) -> Vec<str> fails { Unexpected } {
     }
     out
 }
+
+/// The names in the list of a field, such as `Fs` for `.Fs`, or none if the field is not there.
+pub fn Record.names(r: Record, name: str) -> Vec<str> fails { Unexpected } {
+    let out: Vec<str> = []
+    match r.field(name) {
+        .Some(.List(items)) => {
+            for item in items {
+                if item is .Name(word) { out.push(word.clone()) } else {
+                    fail Unexpected { message: "the field `$name` of ${r.tag} holds something else than names" }
+                }
+            }
+        }
+        .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not a list" }
+        .None => {}
+    }
+    out
+}
+
+/// Whether a field is `true`. Without the field it is not.
+pub fn Record.flag(r: Record, name: str) -> bool fails { Unexpected } {
+    match r.field(name) {
+        .None => false
+        .Some(.Name("true")) => true
+        .Some(.Name("false")) => false
+        .Some(_) => fail Unexpected { message: "the field `$name` of ${r.tag} is not true or false" }
+    }
+}

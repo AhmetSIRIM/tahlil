@@ -1,43 +1,97 @@
 namespace tahlil.project
 
-/// Whether the `members` of a workspace include the package in this folder, given relative to the workspace.
-/// `*` stands for a part of one folder name, and a final `**` for all folders below.
-pub fn is_member(members: Vec<str>, folder: str) -> bool {
-    for pattern in members { if covers(pattern.split("/"), folder.split("/")) { return true } }
+/// Which folders a member of a workspace names, relative to its base.
+@derive(Copy)
+priv enum Reach { Itself, Children, Descendants }
+
+/// Whether the `members` of the workspace in `top` include the package in `folder`, given relative to `top`. As in
+/// Blood, a member is a folder, `<folder>/*`, `<folder>/**` or `**`. A `*` anywhere else is a plain character, and
+/// wildcards leave hidden folders out.
+pub fn is_member(top: str, members: Vec<str>, folder: str) -> bool needs { std.sys.Fs } {
+    if !is_usable(folder) { return false }
+    let path = steps(folder)
+    for member in members {
+        let len = base_len(member, path)
+        if len is .Some(n) && is_same_folder(top, base_of(member), [path[i].clone() for i in 0..n]) { return true }
+    }
     false
 }
 
-priv fn covers(pattern: Vec<str>, folder: Vec<str>) -> bool {
-    let parts: Vec<str> = [p.clone() for p in pattern if p != "" && p != "."]
-    for i in 0..parts.len() {
-        if parts[i] == "**" { return folder.len() > i }
-        if i >= folder.len() || !matches_name(parts[i], folder[i]) { return false }
-    }
-    parts.len() == folder.len()
-}
-
-/// Matches one folder name against a pattern with any number of `*`.
-priv fn matches_name(pattern: str, name: str) -> bool {
-    let p: u64 = 0
-    let n: u64 = 0
-    let star: Option<u64> = .None
-    let retry: u64 = 0
-    while n < name.len() {
-        if p < pattern.len() && pattern.byte(p) == '*' {
-            star = .Some(p)
-            retry = n
-            p += 1
-        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
-            p += 1
-            n += 1
-        } else if star is .Some(at) {
-            retry += 1
-            n = retry
-            p = at + 1
-        } else {
-            return false
+/// The same question, answered only by the names. Blood reads `default` in this way.
+pub fn is_named(members: Vec<str>, folder: str) -> bool {
+    if !is_usable(folder) { return false }
+    let path = steps(folder)
+    for member in members {
+        if base_len(member, path) is .Some(n) {
+            let base = base_of(member)
+            let same = true
+            for i in 0..n { if base[i] != path[i] { same = false } }
+            if same { return true }
         }
     }
-    while p < pattern.len() && pattern.byte(p) == '*' { p += 1 }
-    p == pattern.len()
+    false
+}
+
+/// How many steps of a path have to be the base of a member, or `.None` if the member cannot include it.
+priv fn base_len(member: str, path: Vec<str>) -> Option<u64> {
+    if !is_usable(member) { return .None }
+    let len = base_of(member).len()
+    if path.len() < len || has_hidden(path, len) { return .None }
+    let below = path.len() - len
+    let fits = match reach_of(member) { .Itself => below == 0, .Children => below == 1, .Descendants => below > 0 }
+    if fits { .Some(len) } else { .None }
+}
+
+priv fn reach_of(member: str) -> Reach {
+    if member == "**" || member.ends_with("/**") { .Descendants } else if member.ends_with("/*") { .Children } else { .Itself }
+}
+
+/// The steps of a member without its wildcard.
+priv fn base_of(member: str) -> Vec<str> {
+    match reach_of(member) {
+        .Itself => steps(member)
+        .Children => steps(member[..member.len() - 2].clone())
+        .Descendants => if member == "**" { [] } else { steps(member[..member.len() - 3].clone()) }
+    }
+}
+
+/// Blood ignores members that lead out of the workspace or into its own `.blood` folder.
+priv fn is_usable(path: str) -> bool {
+    if path.contains("\0") || path.contains("\\") || path.contains("//") || path.starts_with("/") { return false }
+    if path.len() > 1 && path.byte(1) == ':' && is_letter(path.byte(0)) { return false }
+    for step in path.split("/") { if step == ".." { return false } }
+    let first = steps(path)
+    if first.is_empty() { return true }
+    let end = first[0].len()
+    while end > 0 && (first[0].byte(end - 1) == '.' || first[0].byte(end - 1) == ' ') { end -= 1 }
+    std.text.ascii_lower_str(first[0][..end].clone()) != ".blood"
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn steps(path: str) -> Vec<str> { [s.clone() for s in path.split("/") if s != "" && s != "."] }
+
+priv fn has_hidden(path: Vec<str>, from: u64) -> bool {
+    for i in from..path.len() { if path[i].starts_with(".") { return true } }
+    false
+}
+
+/// Compares two folders by name, and then by identity: a file system can treat `App` and `app` as the same.
+priv fn is_same_folder(top: str, a: Vec<str>, b: Vec<str>) -> bool needs { std.sys.Fs } {
+    if a == b { return true }
+    let first = identity(top, a)
+    first is .Some && first == identity(top, b)
+}
+
+/// The identity of a folder, or `.None` if it is missing or reached through a link.
+priv fn identity(top: str, path: Vec<str>) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    let at = top.clone()
+    let id: Option<std.sys.FileId> = .None
+    for step in path {
+        at = std.path.join(at, step)
+        let stat = try { std.sys.Fs.stat(at)? } catch { std.sys.IoError { .. } => return .None }
+        if !(stat.kind is .Dir) { return .None }
+        id = stat.file_id()
+    }
+    id
 }

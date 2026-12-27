@@ -21,7 +21,7 @@ Checks Blood projects for published vulnerabilities, in the manner of govulnchec
 
   Why: people check projects because they do not trust them.
 
-- Every kind of answer has a real project in `testdata/projects.json`. The expected answers come from reading the
+- Every kind of answer that a real project can give has one in `testdata/projects.json`, and the others have a test. The expected answers come from reading the
   advisories, not from the output of tahlil.
 
   Why: a copied output would also confirm a mistake.

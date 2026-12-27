@@ -16,17 +16,54 @@ priv const MAX_FIELDS: u64 = 256
 priv struct Reader {
     text: str
     at: u64
+    /// The place of the last `///` that no value has followed yet. Blood refuses a file that ends with one.
+    open_doc: Option<u64> = .None
+    /// The first `///` behind something else on its line, which Blood refuses as well.
+    late_doc: Option<u64> = .None
 }
 
 /// Reads a file that holds one value. Like Blood, it refuses fields that are written twice.
 pub fn parse(text: str) -> Value fails { Damaged } {
     let r = Reader { text: text.clone(), at: 0 }
-    skip_space(mut r)
+    skip_start(mut r)
     let value = read_value(mut r, 0)?
+    r.open_doc = .None
     skip_space(mut r)
+    let wrong_doc = if r.late_doc is .Some { r.late_doc } else { r.open_doc }
+    if wrong_doc is .Some(at) {
+        r.at = at
+        fail damaged(r, "a `///` comment cannot stand here")
+    }
     if r.at < r.text.len() { fail damaged(r, "expected the end of the file") }
     value
 }
+
+/// Whether a file starts with a record of this tag. Blood tells a manifest from source code in this way.
+pub fn opens_record(text: str, tag: str) -> bool {
+    if text.contains("\0") { return false }
+    let r = Reader { text: text.clone(), at: 0 }
+    skip_start(mut r)
+    if peek(r) == '.' {
+        r.at += 1
+        skip_space(mut r)
+    }
+    if !r.text[r.at..].starts_with(tag) { return false }
+    r.at += tag.len()
+    if is_word_start(peek(r)) || is_digit(peek(r)) { return false }
+    skip_space(mut r)
+    peek(r) == '{'
+}
+
+/// Skips what can stand in front of the first value: a byte order mark, a `#!` line, white space and comments.
+priv fn skip_start(mut r: Reader) {
+    if r.text.starts_with("\u{feff}") { r.at = 3 }
+    if peek(r) == '#' && peek(r, 1) == '!' { skip_line(mut r) }
+    skip_space(mut r)
+}
+
+priv fn skip_line(mut r: Reader) { while r.at < r.text.len() && !is_line_end(peek(r)) { r.at += 1 } }
+
+priv fn is_line_end(c: u8) -> bool { c == '\n' || c == '\r' }
 
 priv fn damaged(r: Reader, message: str) -> Damaged {
     let line: u64 = 1
@@ -39,14 +76,29 @@ priv fn peek(r: Reader, ahead: u64 = 0) -> u8 {
     if r.at + ahead < r.text.len() { r.text.byte(r.at + ahead) } else { 0 }
 }
 
+/// Whether only white space stands before the reader on its line.
+priv fn starts_line(r: Reader) -> bool {
+    let i = r.at
+    while i > 0 && !is_line_end(r.text.byte(i - 1)) {
+        let c = r.text.byte(i - 1)
+        if c != ' ' && !(c >= '\t' && c <= '\r') { return i == 3 && r.text.starts_with("\u{feff}") }
+        i -= 1
+    }
+    true
+}
+
 /// Skips white space and comments.
 priv fn skip_space(mut r: Reader) {
     while r.at < r.text.len() {
         let c = peek(r)
-        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+        if c == ' ' || (c >= '\t' && c <= '\r') {
             r.at += 1
         } else if c == '/' && peek(r, 1) == '/' {
-            while r.at < r.text.len() && peek(r) != '\n' { r.at += 1 }
+            if peek(r, 2) == '/' {
+                r.open_doc = .Some(r.at)
+                if r.late_doc is .None && !starts_line(r) { r.late_doc = .Some(r.at) }
+            }
+            skip_line(mut r)
         } else {
             return
         }
@@ -63,6 +115,13 @@ priv fn read_word(mut r: Reader) -> str fails { Damaged } {
     if !is_word_start(peek(r)) { fail damaged(r, "expected a name") }
     while is_word_start(peek(r)) || is_digit(peek(r)) { r.at += 1 }
     r.text[start..r.at].clone()
+}
+
+/// A word in a value. There `r#` has more meanings for Blood: `r#true` is no truth value, and `.r#Net` on a new line
+/// belongs to the value before it. No manifest needs it, so it is refused.
+priv fn read_plain_word(mut r: Reader) -> str fails { Damaged } {
+    if peek(r) == 'r' && peek(r, 1) == '#' { fail damaged(r, "tahlil does not read `r#` in a value") }
+    read_word(mut r)?
 }
 
 priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
@@ -84,16 +143,24 @@ priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
         while is_digit(peek(r)) || is_word_start(peek(r)) || (peek(r) == '.' && is_digit(peek(r, 1))) { r.at += 1 }
         return .Other
     }
-    if c == '.' { r.at += 1 }
-    let tag = read_word(mut r)?
+    if c == '.' {
+        r.at += 1
+        skip_space(mut r)
+    }
+    let tag = read_plain_word(mut r)?
     while peek(r) == '.' {
         r.at += 1
         tag.push(".")
-        tag.push(read_word(mut r)?)
+        tag.push(read_plain_word(mut r)?)
     }
+    if c == '.' && (tag == "true" || tag == "false") { return .Other }
     let behind = r.at
     skip_space(mut r)
-    if peek(r) == '{' { return .Record(Record { tag, fields: read_fields(mut r, depth)? }) }
+    if peek(r) == '{' {
+        // Blood takes a brace on the next line for something new.
+        for i in behind..r.at { if is_line_end(r.text.byte(i)) { fail damaged(r, "expected `{` on the line of `$tag`") } }
+        return .Record(Record { tag, fields: read_fields(mut r, depth)? })
+    }
     r.at = behind
     .Name(tag)
 }
@@ -108,7 +175,7 @@ priv fn end_item(mut r: Reader, close: u8) fails { Damaged } {
         return
     }
     if peek(r) == close { return }
-    for i in start..r.at { if r.text.byte(i) == '\n' { return } }
+    for i in start..r.at { if is_line_end(r.text.byte(i)) { return } }
     fail damaged(r, "expected a comma or a new line")
 }
 
@@ -151,13 +218,13 @@ priv fn read_text(mut r: Reader) -> str fails { Damaged } {
         let start = r.at
         while r.at < r.text.len() && !is_special(peek(r)) { r.at += 1 }
         out.push(r.text[start..r.at])
-        if r.at >= r.text.len() || peek(r) == '\n' { fail damaged(r, "a text does not end") }
+        if r.at >= r.text.len() { fail damaged(r, "a text does not end") }
         let c = peek(r)
         r.at += 1
         if c == '"' { return out }
         if c == '$' {
-            if peek(r) != '$' { fail damaged(r, "a text with a value in it is not plain data") }
-            r.at += 1
+            if peek(r) == '{' || is_word_start(peek(r)) { fail damaged(r, "a text with a value in it is not plain data") }
+            if peek(r) == '$' { r.at += 1 }
             out.push("$$")
             continue
         }
@@ -165,7 +232,7 @@ priv fn read_text(mut r: Reader) -> str fails { Damaged } {
     }
 }
 
-priv fn is_special(c: u8) -> bool { c == '"' || c == '\\' || c == '$' || c == '\n' }
+priv fn is_special(c: u8) -> bool { c == '"' || c == '\\' || c == '$' }
 
 /// Reads what follows a backslash.
 priv fn read_escape(mut r: Reader) -> str fails { Damaged } {
@@ -178,9 +245,29 @@ priv fn read_escape(mut r: Reader) -> str fails { Damaged } {
         '0' => "\0"
         '\\' => "\\"
         '"' => "\""
+        '\'' => "'"
+        'x' => read_hex(mut r)?
         'u' => read_unicode(mut r)?
         _ => fail damaged(r, "unknown escape in a text")
     }
+}
+
+/// Reads the `41` of a `\x41`. Only ASCII can be written like this.
+priv fn read_hex(mut r: Reader) -> str fails { Damaged } {
+    let .Some(high) = hex_digit(peek(r)) else { fail damaged(r, "unknown escape in a text") }
+    let .Some(low) = hex_digit(peek(r, 1)) else { fail damaged(r, "unknown escape in a text") }
+    if high > 7 { fail damaged(r, "unknown escape in a text") }
+    r.at += 2
+    let out: str = ""
+    std.text.push_char(mut out, std.text.Char(high * 16 + low))
+    out
+}
+
+priv fn hex_digit(c: u8) -> Option<u32> {
+    if is_digit(c) { .Some((c - '0').to_u32()) }
+    else if c >= 'a' && c <= 'f' { .Some((c - 'a' + 10).to_u32()) }
+    else if c >= 'A' && c <= 'F' { .Some((c - 'A' + 10).to_u32()) }
+    else { .None }
 }
 
 /// Reads the `{1f600}` of a `\u{1f600}`.
@@ -190,12 +277,8 @@ priv fn read_unicode(mut r: Reader) -> str fails { Damaged } {
     let code: u32 = 0
     let digits: u64 = 0
     while peek(r) != '}' {
-        let c = peek(r)
-        let digit = if is_digit(c) { c - '0' }
-            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
-            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
-            else { fail damaged(r, "unknown escape in a text") }
-        code = code * 16 + digit.to_u32()
+        let .Some(digit) = hex_digit(peek(r)) else { fail damaged(r, "unknown escape in a text") }
+        code = code * 16 + digit
         digits += 1
         if digits > 6 { fail damaged(r, "unknown escape in a text") }
         r.at += 1

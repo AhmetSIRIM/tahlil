@@ -28,28 +28,75 @@ pub fn parse_response(text: str) -> Response fails { NotHttp } {
         at = end + 4
         let lines = head.split("\r\n")
         let words = lines[0].split(" ")
-        if !lines[0].starts_with("HTTP/") || words.len() < 2 || words[1].len() != 3 { fail NotHttp {} }
+        if !lines[0].starts_with("HTTP/") || has_control(lines[0]) || words.len() < 2 || words[1].len() != 3 { fail NotHttp {} }
         let status = std.num.parse_u64(words[1]) ?? fail NotHttp {}
         if status < 200 { continue }
         let headers: Vec<(str, str)> = []
         for i in 1..lines.len() {
             let colon = lines[i].find(":") ?? fail NotHttp {}
+            // A continued line, a damaged name or a lone line break could hide a header that matters.
+            if !is_header_name(lines[i][..colon].clone()) || has_control(lines[i]) { fail NotHttp {} }
             headers.push((std.text.ascii_lower_str(lines[i][..colon].clone()), lines[i][colon + 1..].trim().clone()))
         }
         return Response { status, headers, body: text[at..].clone() }
     }
 }
 
-/// The address of the next page in a `Link` header, or an empty text on the last page.
-pub fn next_page(link: str) -> str {
-    for part in link.split(",") {
-        let pieces = part.split(";")
-        let address = pieces[0].trim()
-        for i in 1..pieces.len() {
-            if pieces[i].trim() == "rel=\"next\"" && address.starts_with("<") && address.ends_with(">") {
-                return address[1..address.len() - 1].clone()
-            }
-        }
+priv fn is_header_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
     }
-    ""
+    name != ""
+}
+
+priv fn has_control(line: str) -> bool {
+    for i in 0..line.len() { if (line.byte(i) < ' ' && line.byte(i) != '\t') || line.byte(i) == 0x7f { return true } }
+    false
+}
+
+/// The value of a header that must not come twice, or an empty text.
+pub fn Response.single(r: Response, name: str) -> str fails { NotHttp } {
+    let count: u64 = 0
+    for header in r.headers { if header.0 == name { count += 1 } }
+    if count > 1 { fail NotHttp {} }
+    r.header(name)
+}
+
+/// The address of the next page in the `Link` header, or an empty text on the last page. A header in another form
+/// than GitHub writes is an error, because it could hide a page.
+pub fn next_page(r: Response) -> str fails { NotHttp } {
+    let link = r.single("link")?
+    if link == "" && has_header(r, "link") { fail NotHttp {} }
+    let next: str = ""
+    let has_last = false
+    let at: u64 = 0
+    while at < link.len() {
+        let end = link.find_from(">; rel=\"", at) ?? fail NotHttp {}
+        let quote = link.find_from("\"", end + 8) ?? fail NotHttp {}
+        let address = link[at..end]
+        if !address.starts_with("<") || address.contains(">") || address.contains("\"") { fail NotHttp {} }
+        match link[end + 8..quote].clone() {
+            "next" => {
+                if next != "" { fail NotHttp {} }
+                next = address[1..].clone()
+                if next == "" { fail NotHttp {} }
+            }
+            "last" => { has_last = true }
+            "prev" | "first" => {}
+            _ => fail NotHttp {}
+        }
+        at = quote + 1
+        if at == link.len() { break }
+        if !link[at..].starts_with(", ") || at + 2 == link.len() { fail NotHttp {} }
+        at += 2
+    }
+    // GitHub only names the last page on the pages in front of it.
+    if has_last && next == "" { fail NotHttp {} }
+    next
+}
+
+priv fn has_header(r: Response, name: str) -> bool {
+    for header in r.headers { if header.0 == name { return true } }
+    false
 }

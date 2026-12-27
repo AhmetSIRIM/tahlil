@@ -14,7 +14,7 @@ pub struct Root {
 /// Finds the manifest that Blood would use in this folder. Like Blood, it looks in the folders above, too, and
 /// prefers a workspace if the package belongs to it.
 pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
-    let start = try { std.path.resolve(folder)? } catch {
+    let start = try { std.sys.Fs.resolve(folder)? } catch {
         std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$folder: $kind" }
     }
     let package: Option<Root> = .None
@@ -23,7 +23,11 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
         if read_manifest(at, "workspace.blood")? is .Some(workspace) {
             if package is .Some(found) {
                 let members = tahlil.project.texts(workspace, "members")?
-                if !is_member(members, std.path.relative(at, found.folder)) { return found.clone() }
+                if !is_member(at, members, std.path.relative(at, found.folder)) {
+                    let why = refusal(workspace.manifest)
+                    if why != "" { fail tahlil.Failure { message: "${workspace.path}: $why" } }
+                    return alone(found)?
+                }
             }
             return workspace.clone()
         }
@@ -33,30 +37,42 @@ pub fn find_root(folder: str) -> Root needs { std.sys.Fs } fails { tahlil.Failur
         at = above
     }
     match move package {
-        .Some(found) => found
+        .Some(found) => alone(found)?
         .None => fail tahlil.Failure { message: "$folder: no package.blood or workspace.blood here or in a folder above" }
     }
+}
+
+/// A package that no workspace includes. Blood refuses one with source code in a `workspace.blood` beside it.
+priv fn alone(package: Root) -> Root needs { std.sys.Fs } fails { tahlil.Failure } {
+    let beside = std.path.join(package.folder, "workspace.blood")
+    if read_file(beside)? is .Some { fail tahlil.Failure { message: "$beside: this is not a Workspace, and Blood refuses it beside a package.blood" } }
+    package.clone()
 }
 
 /// Reads a manifest, or gives `.None` if there is none. A `workspace.blood` can also be source code.
 priv fn read_manifest(folder: str, name: str) -> Option<Root> needs { std.sys.Fs } fails { tahlil.Failure } {
     let path = std.path.join(folder, name)
     let .Some(text) = read_file(path)? else { return .None }
-    if name == "workspace.blood" && is_source(text) { return .None }
+    if name == "workspace.blood" && !tahlil.data.opens_record(text, "Workspace") { return .None }
     let manifest = parse_record(path, text)?
     let want = if name == "workspace.blood" { "Workspace" } else { "Package" }
     if manifest.tag != want { fail tahlil.Failure { message: "$path: this is not a $want" } }
     .Some(Root { folder: folder.clone(), path, manifest })
 }
 
-/// The text of a file, or `.None` if there is no such file.
+/// The text of a file, or `.None` if there is no such file. Links are refused, as in Blood.
 pub fn read_file(path: str) -> Option<str> needs { std.sys.Fs } fails { tahlil.Failure } {
-    let bytes = try { std.sys.Fs.read_regular_bounded(path, MAX_MANIFEST_LEN)? } catch {
+    let kind = try { std.sys.Fs.stat(path)?.kind } catch {
         std.sys.IoError { kind, .. } => {
-            if kind is .NotFound | .IsDir { return .None }
-            if kind is .Invalid { fail tahlil.Failure { message: "$path: this is not a file of a normal size" } }
+            if kind is .NotFound { return .None }
             fail tahlil.Failure { message: "$path: $kind" }
         }
+    }
+    if kind is .Dir { return .None }
+    if kind is .Symlink { fail tahlil.Failure { message: "$path: this is a link, and Blood does not follow it" } }
+    let bytes = try { std.sys.Fs.read_regular_bounded_nofollow(path, MAX_MANIFEST_LEN)? } catch {
+        std.sys.IoError { kind: .Invalid, .. } => fail tahlil.Failure { message: "$path: this is not a file of a normal size" }
+        std.sys.IoError { kind, .. } => fail tahlil.Failure { message: "$path: $kind" }
     }
     try { .Some(bytes.to_str()?) } catch {
         std.Malformed { .. } => fail tahlil.Failure { message: "$path: this is not UTF-8" }
@@ -72,16 +88,6 @@ pub fn parse_record(path: str, text: str) -> tahlil.data.Record fails { tahlil.F
         .Record(record) => record
         _ => fail tahlil.Failure { message: "$path: expected a value such as Package { .. }" }
     }
-}
-
-/// Whether a file starts like Blood source code, behind its comments.
-priv fn is_source(text: str) -> bool {
-    for line in text.lines() {
-        let start = line.trim()
-        if start == "" || start.starts_with("//") { continue }
-        return start.starts_with("namespace ")
-    }
-    false
 }
 
 fn text(root: Root, field: str) -> Option<str> fails { tahlil.Failure } {

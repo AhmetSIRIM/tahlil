@@ -40,10 +40,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./...
       - run: blood pkg fetch
       - run: blood build -o tahlil
+      - run: go vet ./...
+      # Some of these tests run the built tahlil.
+      - run: go test ./...
       - run: go run ./cmd/verify -cache "${RUNNER_TEMP}/projects" testdata/projects.json
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -87,8 +87,9 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, tahlil.advisory.GitHub }
     let root = tahlil.project.find_root(input.folder)?
     let version = if input.blood_version != "" { input.blood_version.clone() } else { pinned_version(root)? }
     let .Some(parsed) = tahlil.advisory.parse_version(version) else { fail Failure { message: "cannot read the version $version" } }
-    let findings = find(tahlil.advisory.fetch_advisories(BLOOD_REPOSITORY)?, parsed)
-    (write_report(version, findings), if findings.is_empty() { 0 } else { FOUND })
+    let listing = tahlil.advisory.fetch_advisories(BLOOD_REPOSITORY)?
+    let findings = find(listing.advisories, parsed)
+    (write_report(version, findings, listing.left_out), if findings.is_empty() { 0 } else { FOUND })
 }
 
 priv fn pinned_version(root: tahlil.project.Root) -> str fails { Failure } {
