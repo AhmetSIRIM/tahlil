@@ -117,6 +117,13 @@ priv fn read_word(mut r: Reader) -> str fails { Damaged } {
     r.text[start..r.at].clone()
 }
 
+/// A word in a value. There `r#` has more meanings for Blood: `r#true` is no truth value, and `.r#Net` on a new line
+/// belongs to the value before it. No manifest needs it, so it is refused.
+priv fn read_plain_word(mut r: Reader) -> str fails { Damaged } {
+    if peek(r) == 'r' && peek(r, 1) == '#' { fail damaged(r, "tahlil does not read `r#` in a value") }
+    read_word(mut r)?
+}
+
 priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
     if depth > MAX_DEPTH { fail damaged(r, "too many values inside each other") }
     let c = peek(r)
@@ -140,11 +147,11 @@ priv fn read_value(mut r: Reader, depth: u64) -> Value fails { Damaged } {
         r.at += 1
         skip_space(mut r)
     }
-    let tag = read_word(mut r)?
+    let tag = read_plain_word(mut r)?
     while peek(r) == '.' {
         r.at += 1
         tag.push(".")
-        tag.push(read_word(mut r)?)
+        tag.push(read_plain_word(mut r)?)
     }
     if c == '.' && (tag == "true" || tag == "false") { return .Other }
     let behind = r.at
