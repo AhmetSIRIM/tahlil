@@ -86,6 +86,11 @@ test "a wrong command line ends with status 2" {
     assert ran(["--help"], 500, "").1 == 0 && ran(["--version"], 500, "") == ("tahlil $VERSION\n", 0)
 }
 
+test "no text of an advisory reaches the terminal as it is" {
+    let (report, _) = ran(["/p"], 200, LINES.replace("0.0.23", "0.0.23\\u001b[2J").replace("\"summary\":\"", "\"summary\":\"\\u001b[2J"))
+    assert report.contains("0.0.23?[2J") && !report.contains("\u{1b}")
+}
+
 test "text from strangers cannot steer a terminal" {
     assert printable("a\u{1b}[2Jb\u{9b}c\nd\u{202e}e\u{200b}é🩸") == "a?[2Jb?c?d?e?é🩸"
 }

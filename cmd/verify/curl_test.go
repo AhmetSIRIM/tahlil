@@ -72,3 +72,21 @@ func TestAnAnswerThatWasCutOffIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestAnErrorCannotSteerTheTerminal(t *testing.T) {
+	program, err := filepath.Abs("../../tahlil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(t.TempDir(), "a\x1b[2Jb")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "package.blood"), []byte("Package {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, err := exec.Command(program, folder).CombinedOutput()
+	if err == nil || strings.Contains(string(text), "\x1b") || !strings.Contains(string(text), "a?[2Jb") {
+		t.Errorf("%v: %q", err, text)
+	}
+}
