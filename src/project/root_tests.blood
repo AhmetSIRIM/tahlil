@@ -100,13 +100,23 @@ test "a workspace that Blood refuses never leaves a package out" {
     }
 }
 
+test "a large workspace can name all its members as default" {
+    provide { std.sys.MemFs } {
+        put("/w/app/package.blood", "Package { name: \"p\" }")?
+        let all: str = ""
+        for i in 1000..1300 { all.push("\"packages/group3/package-$i\", ") }
+        put("/w/workspace.blood", "Workspace { members: [$all], default: [$all] }")?
+        assert found("/w/app") == "/w/app/package.blood"
+    }
+}
+
 test "a workspace cannot ask for endless work" {
     provide { std.sys.MemFs } {
         put("/w/app/package.blood", "Package { name: \"p\" }")?
-        let many = "\"dd\", ".repeat(1001)
+        let many = "\"dd\", ".repeat(3000)
         put("/w/workspace.blood", "Workspace { members: [$many], default: [$many] }")?
         assert found("/w/app") == "/w/workspace.blood: too many `members` and `default` folders"
-        let short = "\"z\", ".repeat(1000)
+        let short = "\"z\", ".repeat(3000)
         put("/w/workspace.blood", "Workspace { members: [\"${"./".repeat(10_000)}z\"], default: [$short] }")?
         assert found("/w/app") == "/w/workspace.blood: too many `members` and `default` folders"
     }

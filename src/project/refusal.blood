@@ -1,7 +1,7 @@
 namespace tahlil.project
 
 /// More bytes to compare than this only happen in files that want to waste time.
-priv const MAX_COMPARED: u64 = 5_000_000
+priv const MAX_COMPARED: u64 = 50_000_000
 
 priv const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
 
