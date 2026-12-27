@@ -27,7 +27,7 @@ priv fn fetched(answers: Vec<(str, str)>) -> str {
 test "all pages are read, also behind a redirect" {
     assert fetched([
         (FIRST, "HTTP/2 301 \r\nLocation: https://api.github.com/repositories/7/security-advisories\r\n\r\n{}"),
-        ("https://api.github.com/repositories/7/security-advisories", "HTTP/2 200 \r\nLink: <https://api.github.com/x?before=1>; rel=\"prev\", <https://api.github.com/x?after=2>; rel=\"next\"\r\n\r\n${page("1111")}"),
+        ("https://api.github.com/repositories/7/security-advisories", "HTTP/2 200 \r\nLink: <https://api.github.com/x?before=1>; rel=\"prev\", <https://api.github.com/x?after=2>; rel=\"next\", <https://api.github.com/x?after=9>; rel=\"last\"\r\n\r\n${page("1111")}"),
         ("https://api.github.com/x?after=2", "HTTP/2 200 \r\nlink: <https://api.github.com/x?before=1>; rel=\"prev\"\r\n\r\n${page("2222")}"),
     ]) == "GHSA-aaaa-aaaa-1111 GHSA-aaaa-aaaa-2222"
 }
