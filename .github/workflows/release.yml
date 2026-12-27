@@ -3,7 +3,7 @@ name: Release
 # A tag publishes a release. The other two only build the files and show their checksums, which have to be in
 # scripts/release.txt before the tag. The same source gives the same files only with the same tools: if GitHub changes
 # its runners between the two, nothing is published. Then put the new checksums into scripts/release.txt and set the tag
-# again.
+# again, but only if there is no release of this version. The tag of a published version never moves: make a new version.
 on:
   push:
     tags: ['v*']
