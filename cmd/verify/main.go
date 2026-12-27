@@ -26,6 +26,7 @@ type expectations struct {
 }
 
 type project struct {
+	// Repository is empty for an example that is part of this repository.
 	Repository string `json:"repository"`
 	Commit     string `json:"commit"`
 	// Folder is where tahlil runs in the project. Empty means at the top.
@@ -34,6 +35,8 @@ type project struct {
 	// Says is a part of what tahlil prints.
 	Says            string   `json:"says"`
 	Vulnerabilities []string `json:"vulnerabilities"`
+	// Unclear are the advisories that tahlil cannot compare.
+	Unclear []string `json:"unclear"`
 }
 
 func main() {
@@ -65,21 +68,23 @@ func verify(tahlil, cache, list string) error {
 	if err != nil {
 		return err
 	}
-	published, err := publicationDates("anomalyco/blood")
-	if err != nil {
-		return err
-	}
+	dates := newDates()
 	failed := 0
 	for _, p := range want.Projects {
-		folder, err := fetch(cache, p.Repository, p.Commit)
-		if err != nil {
-			return fmt.Errorf("%s: %w", p.Repository, err)
+		folder := "."
+		if p.Repository != "" {
+			if folder, err = fetch(cache, p.Repository, p.Commit); err != nil {
+				return fmt.Errorf("%s: %w", p.Repository, err)
+			}
 		}
 		status, output, err := run(program, filepath.Join(folder, filepath.FromSlash(p.Folder)))
 		if err != nil {
 			return err
 		}
-		later, problems := judge(p, status, output, want.Recorded, published)
+		later, problems, err := judge(p, status, output, want.Recorded, dates.of)
+		if err != nil {
+			return err
+		}
 		for _, id := range later {
 			fmt.Printf("note  %s: %s was published later\n", name(p), id)
 		}
@@ -96,7 +101,7 @@ func verify(tahlil, cache, list string) error {
 	return nil
 }
 
-func name(p project) string { return strings.TrimSuffix(p.Repository+"/"+p.Folder, "/") }
+func name(p project) string { return strings.Trim(p.Repository+"/"+p.Folder, "/") }
 
 func run(program, folder string) (int, string, error) {
 	output, err := exec.Command(program, folder).CombinedOutput()
@@ -110,41 +115,42 @@ func run(program, folder string) (int, string, error) {
 	return 0, string(output), nil
 }
 
-var found = regexp.MustCompile(`(?m)^Vulnerability #\d+: (GHSA-[a-z0-9-]+) `)
+// An advisory in the report. Only sure ones have a number.
+var reported = regexp.MustCompile(`(?m)^(Vulnerability #\d+: )?(GHSA-[a-z0-9-]+) \(.*\n.*\n  More info: https://github\.com/([^/\n]+/[^/\n]+)/security/`)
 
 // judge compares one answer. It returns the advisories that are newer than the recorded answer, and what is wrong.
-func judge(p project, status int, output string, recorded time.Time, published map[string]time.Time) (later, problems []string) {
-	var ids []string
-	for _, match := range found.FindAllStringSubmatch(output, -1) {
-		ids = append(ids, match[1])
-	}
-	for _, id := range ids {
-		if slices.Contains(p.Vulnerabilities, id) {
+func judge(p project, status int, output string, recorded time.Time, published func(repository, id string) (time.Time, error)) (later, problems []string, err error) {
+	wantStatus := p.Status
+	seen := map[string]bool{}
+	for _, match := range reported.FindAllStringSubmatch(output, -1) {
+		sure, id, repository := match[1] != "", match[2], match[3]
+		seen[id] = true
+		if sure && slices.Contains(p.Vulnerabilities, id) || !sure && slices.Contains(p.Unclear, id) {
 			continue
 		}
-		if at, known := published[id]; known && at.After(recorded) {
-			later = append(later, id)
-		} else {
-			problems = append(problems, "did not expect "+id)
+		at, err := published(repository, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !at.After(recorded) {
+			problems = append(problems, "did not expect "+strings.TrimSpace(match[0][:strings.Index(match[0], "(")]))
+			continue
+		}
+		later = append(later, id)
+		if sure {
+			wantStatus = 3
 		}
 	}
-	for _, id := range p.Vulnerabilities {
-		if !slices.Contains(ids, id) {
+	for _, id := range slices.Concat(p.Vulnerabilities, p.Unclear) {
+		if !seen[id] {
 			problems = append(problems, "did not find "+id)
 		}
 	}
-	if len(later) > 0 && p.Status == 0 {
-		// The new advisory turns a clean answer into another one.
-		if status != 3 {
-			problems = append(problems, fmt.Sprintf("status %d instead of 3", status))
-		}
-		return later, problems
-	}
-	if status != p.Status {
-		problems = append(problems, fmt.Sprintf("status %d instead of %d", status, p.Status))
+	if status != wantStatus {
+		problems = append(problems, fmt.Sprintf("status %d instead of %d", status, wantStatus))
 	}
 	if !strings.Contains(output, p.Says) {
 		problems = append(problems, fmt.Sprintf("does not say %q", p.Says))
 	}
-	return later, problems
+	return later, problems, nil
 }

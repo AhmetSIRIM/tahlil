@@ -1,0 +1,12 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "csrf"
+      url: "https://github.com/gorilla/csrf"
+      version: "0.1.0"
+      ref: "refs/tags/v1.7.1"
+      commit: "b69cbb30a1ca62a91c30fc52f16a3cb24a73a8f7"
+      hash: "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

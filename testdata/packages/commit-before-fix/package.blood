@@ -1,0 +1,1 @@
+Package { name: "example", toolchain: "0.0.25", deps: [Dep { name: "csrf", source: .Git { url: "https://github.com/gorilla/csrf", rev: "b69cbb30a1ca62a91c30fc52f16a3cb24a73a8f7" } }] }
