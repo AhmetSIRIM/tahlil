@@ -233,7 +233,7 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
     for p in packages {
         if p.repository == "" { elsewhere.push(p.name.clone()); continue }
         let tag = p.tag.clone()
-        if tahlil.advisory.parse_version(tag) is .None && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone() }
+        if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone() }
         let version = tahlil.advisory.parse_version(tag)
         let place = if version is .Some { "${p.name}@${if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }}" }
             else if p.commit != "" { "${p.name} at commit ${p.commit[..7]}" }
@@ -253,12 +253,13 @@ pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, 
     (out, elsewhere)
 }
 
-/// The version tags in a lock by repository and commit. A package that only came along with another one of its
-/// repository has the same commit, but Blood writes the tag only for the first. A commit with two versions is left out.
+/// The tags in a lock by repository and commit. A package that only came along with another one of its
+/// repository has the same commit, but Blood writes the tag only for the first. A commit with
+/// two tags is left out, because a tag can belong to one package only.
 priv fn tags_of_commits(packages: Vec<tahlil.project.Package>) -> Map<str, str> {
     let out = Map.new<str, str>()
     for p in packages {
-        if p.commit == "" || tahlil.advisory.parse_version(p.tag) is .None { continue }
+        if p.commit == "" || p.tag == "" { continue }
         let key = "${p.repository} ${p.commit}"
         let same = if (try out.get(key)) is .Ok(known) { known == p.tag } else { true }
         out.insert(key, if same { p.tag.clone() } else { "" })

@@ -96,6 +96,16 @@ test "a package that came along with another one has its version" {
     assert looked_at(two, known).0.contains("Maybe in:  tls at commit 80dccb9. ")
 }
 
+test "a package with a tag of its own does not take the version of another one" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    let own = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("b", url, "ref: \"refs/tags/b-v0.5.0\"")}] }"
+    assert looked_at(own, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+    // With such a tag on the commit, nobody knows which one a third package goes by.
+    let third = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("c", url, "ref: \"refs/tags/c-v0.5.0\"")}${dep("b", url, "")}] }"
+    assert looked_at(third, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+}
+
 test "a commit is only fixed if the fixed version is part of its history" {
     let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "commit: \"$COMMIT\"")}] }"
     let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "x", "< 1.3.0", "1.3.0")}]")]
