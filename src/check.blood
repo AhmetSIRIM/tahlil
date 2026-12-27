@@ -89,6 +89,11 @@ pub struct Outcome {
     pub failures: Vec<str> = []
 }
 
+pub fn Outcome.names(o: Outcome, id: str) -> bool {
+    for f in o.findings { if f.advisory.id == id { return true } }
+    false
+}
+
 /// Asks each repository once and compares its advisories with the components from it.
 pub fn check(components: Vec<Component>) -> Outcome needs { tahlil.advisory.GitHub } {
     let out = Outcome {}

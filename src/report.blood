@@ -10,25 +10,43 @@ pub struct Scope {
     pub elsewhere: Vec<str> = []
 }
 
-pub fn write_report(scope: Scope, outcome: Outcome) -> str {
+pub fn write_report(scope: Scope, outcome: Outcome, exceptions: Exceptions = Exceptions {}) -> str {
     let out: str = ""
     let sure: u64 = 0
     for f in outcome.findings {
-        if !f.is_sure() { continue }
+        if !exceptions.lets_count(f) { continue }
         sure += 1
         out.push("Vulnerability #$sure: ")
-        write_finding(mut out, f)
+        write_finding(mut out, f, .None)
+    }
+    let counted = sure
+    for f in outcome.findings {
+        if !f.is_sure() || exceptions.lets_count(f) { continue }
+        if sure == counted { out.push("Accepted in $EXCEPTIONS_FILE:\n\n") }
+        sure += 1
+        out.push("Vulnerability #$sure: ")
+        write_finding(mut out, f, exceptions.find(f.advisory.id))
     }
     let open = outcome.findings.len() - sure
     if open > 0 { out.push("tahlil cannot tell whether ${if open == 1 { "this advisory holds" } else { "these advisories hold" }}:\n\n") }
-    for f in outcome.findings { if !f.is_sure() { write_finding(mut out, f) } }
+    for f in outcome.findings { if !f.is_sure() { write_finding(mut out, f, exceptions.find(f.advisory.id)) } }
+    let notes = exceptions.expired.len()
+    for e in exceptions.expired { out.push("The exception for ${e.id} ended on ${std.time.format_date(e.until)}: ${printable(e.reason)}\n") }
     // Without all answers, the lines below would claim more than tahlil knows.
     if !outcome.failures.is_empty() {
+        if notes > 0 { out.push("\n") }
         out.push("This result is not complete:\n")
         for failure in outcome.failures { out.push("  ${printable(failure)}\n") }
         return out
     }
+    for e in exceptions.valid {
+        if outcome.names(e.id) { continue }
+        notes += 1
+        out.push("The exception for ${e.id} fits nothing that tahlil found: ${printable(e.reason)}\n")
+    }
+    if notes > 0 { out.push("\n") }
     out.push(if sure == 0 { "No known vulnerabilities found" } else { "Found ${count(sure, "known vulnerability", "known vulnerabilities")}" })
+    if sure > counted { out.push(if counted > 0 { ", ${sure - counted} of them accepted" } else if sure == 1 { ", which is accepted" } else { ", all of them accepted" }) }
     out.push(if open == 0 { ".\n" } else { ", but tahlil cannot tell about ${count(open, "advisory", "advisories")}: ${doubts(outcome.findings)}.\n" })
     out.push(scope_line(scope))
     if outcome.left_out > 0 {
@@ -39,7 +57,7 @@ pub fn write_report(scope: Scope, outcome: Outcome) -> str {
     out
 }
 
-priv fn write_finding(mut out: str, f: Finding) {
+priv fn write_finding(mut out: str, f: Finding, exception: Option<Exception>) {
     out.push("${f.advisory.id} (${f.advisory.severity.word()})\n")
     out.push("    ${printable(f.advisory.summary)}\n")
     out.push("  More info: https://github.com/${f.repository}/security/advisories/${f.advisory.id}\n")
@@ -48,7 +66,9 @@ priv fn write_finding(mut out: str, f: Finding) {
     for place in f.places {
         if place.doubt is .Some(doubt) { out.push("  Maybe in:  ${printable(place.label)}. ${reason(doubt)}\n") }
     }
-    out.push("  Fixed in:  ${if f.fixed == "" { "not known" } else { printable(f.fixed) }}\n\n")
+    out.push("  Fixed in:  ${if f.fixed == "" { "not known" } else { printable(f.fixed) }}\n")
+    if exception is .Some(e) { out.push("  Accepted until ${std.time.format_date(e.until)}: ${printable(e.reason)}\n") }
+    out.push("\n")
 }
 
 priv fn reason(doubt: Doubt) -> str {

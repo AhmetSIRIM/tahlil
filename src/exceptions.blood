@@ -1,0 +1,124 @@
+namespace tahlil
+
+/// The file with the exceptions of a project. It belongs beside the manifest that decides for the project.
+const EXCEPTIONS_FILE: str = "tahlil.exceptions"
+
+/// More than this only happens in files that want to waste time or fill the report.
+priv const MAX_EXCEPTIONS: u64 = 1000
+priv const MAX_REASON_LEN: u64 = 1000
+
+/// An advisory that a project has looked at and accepts for a time.
+@derive(Eq, Show)
+pub struct Exception {
+    pub id: str
+    pub reason: str
+    /// The last day on which it counts, in UTC.
+    pub until: std.time.Date
+}
+
+/// The exceptions of a project, sorted by what they mean today.
+@derive(Eq, Show)
+pub struct Exceptions {
+    pub valid: Vec<Exception> = []
+    pub expired: Vec<Exception> = []
+}
+
+pub fn Exceptions.find(e: Exceptions, id: str) -> Option<Exception> {
+    for one in e.valid { if one.id == id { return .Some(one.clone()) } }
+    .None
+}
+
+/// Whether the finding decides about the status: it is sure, and no exception holds for it.
+pub fn Exceptions.lets_count(e: Exceptions, f: Finding) -> bool { f.is_sure() && e.find(f.advisory.id) is .None }
+
+/// Reads the exceptions of a project, if it has any. `folder` is the one that the user named.
+fn read_exceptions(root: tahlil.project.Root, folder: str) -> Exceptions needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    refuse_others(root, folder)?
+    let path = std.path.join(root.folder, EXCEPTIONS_FILE)
+    if !is_there(path)? { return Exceptions {} }
+    let .Some(text) = tahlil.project.read_file(path)? else { fail Failure { message: "$path: this is not a file" } }
+    let record = tahlil.project.parse_record(path, text)?
+    let today = std.time.days_from_civil(std.time.utc(std.sys.Clock.wall()).date)
+    let out = Exceptions {}
+    try {
+        for one in exceptions_in(record)? {
+            if std.time.days_from_civil(one.until) < today { out.expired.push(one.clone()) } else { out.valid.push(one.clone()) }
+        }
+    } catch {
+        tahlil.data.Unexpected { message } => fail Failure { message: "$path: $message" }
+    }
+    out
+}
+
+priv fn exceptions_in(record: tahlil.data.Record) -> Vec<Exception> fails { tahlil.data.Unexpected } {
+    record.expect("Exceptions", ["exceptions"])?
+    if record.field("exceptions") is .None { fail tahlil.data.Unexpected { message: "there is no `exceptions`" } }
+    let seen = Set.new<str>()
+    let out: Vec<Exception> = []
+    for item in record.records("exceptions")? {
+        if out.len() == MAX_EXCEPTIONS { fail tahlil.data.Unexpected { message: "too many exceptions" } }
+        item.expect("Exception", ["id", "reason", "until"])?
+        let id = item.text("id")? ?? ""
+        if !tahlil.advisory.is_id(id) { fail tahlil.data.Unexpected { message: "the `id` of exception ${out.len() + 1} is not the ID of an advisory, such as GHSA-hx98-jqvw-jc2w" } }
+        if !seen.insert_str_view(id) { fail tahlil.data.Unexpected { message: "$id is there twice" } }
+        let reason = item.text("reason")? ?? ""
+        if is_blank(reason) { fail tahlil.data.Unexpected { message: "$id has no `reason`" } }
+        if reason.len() > MAX_REASON_LEN { fail tahlil.data.Unexpected { message: "the `reason` of $id is too long" } }
+        let .Some(until) = read_day(item.text("until")? ?? "") else {
+            fail tahlil.data.Unexpected { message: "$id needs an `until` with its last day, such as \"2030-01-31\"" }
+        }
+        out.push(Exception { id, reason, until })
+    }
+    out
+}
+
+/// Whether a reader would see nothing.
+priv fn is_blank(text: str) -> bool {
+    for c in text.chars() { if !is_space(c) && !is_hidden(c) { return false } }
+    true
+}
+
+/// Unicode has many more spaces than the one on the keyboard, and letters that look like nothing.
+priv fn is_space(c: u32) -> bool {
+    c == 0x20 || c == 0xa0 || c == 0xad || c == 0x034f || c == 0x115f || c == 0x1160 || c == 0x1680 || (c >= 0x17b4 && c <= 0x17b5)
+        || (c >= 0x180b && c <= 0x180f) || (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x2800 || c == 0x3000
+        || c == 0x3164 || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xffa0 || (c >= 0x1d173 && c <= 0x1d17a)
+        || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x13441 && c <= 0x13442) || c == 0x16fe4 || c == 0x1d159 || (c >= 0x1bca0 && c <= 0x1bca3)
+        || (c >= 0xe0000 && c <= 0xe0fff)
+}
+
+priv fn read_day(text: str) -> Option<std.time.Date> {
+    if text.len() != 10 { return .None }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (i == 4 || i == 7) != (c == '-') || (c != '-' && (c < '0' || c > '9')) { return .None }
+    }
+    try { .Some(std.time.parse_date(text)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// An exception in another folder of the project would silently do nothing.
+priv fn refuse_others(root: tahlil.project.Root, folder: str) needs { std.sys.Fs } fails { Failure } {
+    let folders: Vec<str> = [p.folder.clone() for p in root.packages()?]
+    let at = try { std.sys.Fs.resolve(folder)? } catch {
+        std.sys.IoError { kind, .. } => fail Failure { message: "$folder: $kind" }
+    }
+    while at != root.folder && at != "" {
+        let above = std.path.parent(at) ?? ""
+        if above == at { break }
+        folders.push(at)
+        at = above
+    }
+    for other in folders {
+        let path = std.path.join(other, EXCEPTIONS_FILE)
+        if other != root.folder && is_there(path)? { fail Failure { message: "$path: this file belongs beside ${root.path}" } }
+    }
+}
+
+/// Whether there is anything with this name, even a folder or a broken link.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { Failure } {
+    let kind = try { std.sys.Fs.stat(path)?.kind } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return false } else { fail Failure { message: "$path: $kind" } }
+    }
+    if kind is .Symlink { fail Failure { message: "$path: this is a link, and tahlil does not follow it" } }
+    true
+}
