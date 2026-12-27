@@ -112,6 +112,22 @@ pub fn Root.toolchain(root: Root) -> Option<str> fails { tahlil.Failure } {
 /// The name of a package, or its folder if the manifest has none.
 pub fn Root.name(root: Root) -> str fails { tahlil.Failure } { tahlil.project.text(root, "name")? ?? root.folder.clone() }
 
+/// A name for reports. Without one in the manifest, it is only the last part of the folder, because the whole path
+/// would tell others about the computer.
+pub fn Root.label(root: Root) -> str fails { tahlil.Failure } {
+    let name = tahlil.project.text(root, "name")? ?? ""
+    if name != "" { return name }
+    try { std.path.file_name(root.folder)? } catch { std.NotFound {} => "a package without a name" }
+}
+
+/// Whether a package of the project sets no limit for itself. Then it may do everything.
+pub fn Root.is_open(root: Root) -> bool fails { tahlil.Failure } {
+    if root.manifest.field("caps") is .None { return true }
+    try { let _ = root.manifest.names("caps")?; false } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "${root.path}: $message" }
+    }
+}
+
 /// Whether a text is a version as Blood pins it: three plain numbers.
 pub fn is_version(text: str) -> bool {
     let parts = text.split(".")

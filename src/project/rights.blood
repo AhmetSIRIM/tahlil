@@ -1,0 +1,20 @@
+namespace tahlil.project
+
+/// What a package may do: the words of `caps`, and `allow_ffi`.
+@derive(Eq, Show)
+pub struct Rights {
+    pub caps: Vec<str> = []
+    pub allows_c: bool = false
+}
+
+/// Reads the rights in a `LockedDep`. A missing field gives none.
+fn read_rights(record: tahlil.data.Record) -> Rights fails { tahlil.data.Unexpected } {
+    let caps: Vec<str> = []
+    for cap in record.names("caps")? {
+        if !is_one_of(CAPS, cap) { fail tahlil.data.Unexpected { message: "`$cap` is not a capability" } }
+        if !is_one_of(caps, cap) { caps.push(cap.clone()) }
+    }
+    let allows_c = record.flag("allow_ffi")?
+    if !record.texts("allow_callbacks")?.is_empty() && !allows_c { fail tahlil.data.Unexpected { message: "`allow_callbacks` needs `allow_ffi: true`" } }
+    Rights { caps, allows_c }
+}

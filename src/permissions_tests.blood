@@ -1,0 +1,122 @@
+namespace tahlil
+
+priv const LOCKED: str = "hash: \"blake3:0000000000000000000000000000000000000000000000000000000000000000\", commit: \"80dccb9209ebe7b503c067dc830fcbd4aa2e74eb\""
+
+/// One package in a lock, from `o/r` if the fields name no other address.
+priv fn locked(name: str, fields: str) -> str {
+    let url = if fields.contains("url:") { "" } else { ", url: \"https://github.com/o/r\"" }
+    "LockedDep { name: \"$name\", $LOCKED$url, $fields }\n"
+}
+
+layer Unreachable: tahlil.advisory.GitHub {
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } { fail Failure { message: "asked for $url" } }
+}
+
+/// What `tahlil permissions` says about a project, and with `before` about the changes since that lock.
+priv fn permissions(now: str, before: str = "", manifest: str = "caps: []") -> (str, u8) {
+    provide { std.sys.MemFs, Unreachable } {
+        try {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.write_text("/p/package.blood", "Package { name: \"p\", $manifest }")?
+            if now != "none" { std.sys.write_text("/p/package.lock", "Lock { deps: [$now] }")? }
+            if before != "" { std.sys.write_text("/old.lock", if before == "nothing" { "Lock { deps: [] }" } else { "Lock { deps: [$before] }" })? }
+            run(if before == "" { ["permissions", "/p"] } else { ["permissions", "--since", "/old.lock", "/p"] })?
+        } catch {
+            Failure { message, status } => (message, status)
+            std.sys.IoError { path, .. } => ("io: $path", 99)
+        }
+    }
+}
+
+test "lists what each package may do" {
+    let lock = "${locked("http", "ref: \"refs/tags/v1.2.0\", caps: [.Net, .Fs, .Net]")}${locked("sqlite", "allow_ffi: true, test_only: true")}${locked("plain", "caps: []")}"
+    let (report, status) = permissions(lock)
+    assert status == 0
+    assert report.starts_with("http 1.2.0\n    Net, Fs\nsqlite commit 80dccb9 (only in tests)\n    C code\nplain commit 80dccb9\n    nothing on its own\n")
+    assert report.contains("the packages of the project itself are not in it") && !report.contains("have no `caps`")
+    assert permissions(lock, "", "version: \"1.0.0\"").0.ends_with("have no `caps`, so they may do everything:\n    p\n")
+    assert permissions(lock, locked("http", ""), "version: \"1.0.0\"").0.ends_with("have no `caps`, so they may do everything: `p`\n")
+    assert permissions(locked("a", "ref: \"refs/tags/v1 (only in tests)\"")).0.starts_with("a commit 80dccb9\n")
+    assert permissions("none").0.starts_with("The project has no packages from outside.\n")
+}
+
+test "shows only the permissions that are new" {
+    let before = "${locked("a", "ref: \"refs/tags/v1.0.0\", caps: [.Fs, .Env]")}${locked("b", "caps: [.Net]")}${locked("gone", "caps: [.Net]")}"
+    let now = "${locked("a", "ref: \"refs/tags/v1.1.0\", caps: [.Net, .Fs], allow_ffi: true")}${locked("b", "caps: [.Net]")}${locked("c", "caps: [.Tty]")}${locked("d", "")}"
+    let (report, status) = permissions(now, before)
+    assert status == 0
+    assert report.starts_with("### New permissions\n\n| Package | Version | New |\n|---|---|---|\n| `a` | `1.0.0` to `1.1.0` | `C code`, `Net` |\n| `c` | new, `commit 80dccb9` | `Tty` |\n\n")
+    assert permissions(before, now).0.contains("| `Env` |")
+    for (older, newer) in [(now.clone(), now.clone()), (before.clone(), "none")] {
+        let (same, code) = permissions(newer, older)
+        assert code == 0 && same.starts_with("No package in package.lock asks for new permissions.\n\nC code can do everything")
+    }
+    // The version is the same, and only the permission is new.
+    let (again, _) = permissions(locked("b", "caps: [.Net, .Fs]"), before)
+    assert again.contains("| `b` | `commit 80dccb9` | `Fs` |\n") && again.contains("C code can do everything")
+    assert permissions(before, "nothing").0.contains("`gone` | new")
+}
+
+test "another source or a move out of the tests makes all permissions new" {
+    let now = locked("a", "caps: [.Net]")
+    for before in ["url: \"https://github.com/x/r\"", "url: \"https://gitlab.com/o/r\"", "path: \"x\"", "url: \"\""] {
+        assert permissions(now, locked("a", "caps: [.Net], $before")).0.contains("| now from another place, `commit 80dccb9` | `Net` |")
+    }
+    assert permissions(now, locked("a", "caps: [.Net], url: \"git@github.com:O/r.git\"")).0.starts_with("No package")
+    assert permissions(now, locked("a", "caps: [.Net], test_only: true")).0.contains("| no longer only in tests, ")
+    assert permissions(locked("a", "caps: [.Net], test_only: true"), now).0.starts_with("No package")
+    let tested = locked("a", "caps: [.Net], test_only: true")
+    assert permissions(tested, tested).0.starts_with("No package")
+    assert permissions(locked("a", "caps: [.Net, .Fs], test_only: true"), tested).0.contains("| `a` (only in tests) | `commit 80dccb9` | `Fs` |")
+    let elsewhere = locked("a", "caps: [.Net], url: \"https://gitlab.com/o/r\"")
+    assert permissions(elsewhere, elsewhere).0.starts_with("No package")
+    assert permissions(locked("a", "caps: [.Net], url: \"https://gitlab.com/x/y\""), elsewhere).0.contains("| now from another place, ")
+}
+
+test "text from a lock cannot leave its code span" {
+    for text in ["a|b", "a`b", "``", "a\\", "a\nb", "a\u{202e}b", ""] {
+        let made = in_code(text)
+        let inner = made[1..made.len() - 1].clone()
+        assert made.starts_with("`") && made.ends_with("`") && inner != ""
+        for sign in ["|", "`", "\n", "\\", "\u{202e}"] { assert !inner.contains(sign) }
+    }
+    assert in_code("a".repeat(5000)).len() < 200
+}
+
+test "a damaged or missing older lock is an error" {
+    assert permissions(locked("a", ""), "1").1 == 1
+    for fields in ["caps: 1", "caps: [.Foo]", "caps: [Cap.Net]", "caps: [true]", "allow_ffi: maybe", "allow_callbacks: 1", "allow_callbacks: [\"x\"]"] {
+        assert permissions(locked("a", fields)).1 == 1 && permissions("none", locked("a", fields)).1 == 1
+    }
+    assert permissions("none", "", "caps: 1").1 == 1
+    provide { std.sys.MemFs, Unreachable } {
+        std.sys.write_text("/package.blood", "Package { name: \"p\" }")?
+        assert (try run(["permissions", "--since", "/no.lock", "/"])) is .Err(Failure { status: 1, .. })
+        for line in ["permissions --since", "permissions --since --help", "--since /a", "permissions --blood-version 0.0.25", "permissions a b"] {
+            assert (try run(line.split(" "))) is .Err(Failure { status: 2, .. })
+        }
+    }
+}
+
+test "permissions are shown even if the project does not approve them" {
+    let from = "source: .Git { url: \"https://github.com/o/r\" }"
+    for manifest in ["caps: []", "caps: [], deps: [Dep { name: \"a\", $from }]", "caps: [], grants: [Grant { via: [\"b\", \"a\"], caps: [.Fs] }]"] {
+        let (report, status) = permissions(locked("a", "caps: [.Net], allow_ffi: true"), "", manifest)
+        assert status == 0 && report.starts_with("a commit 80dccb9\n    C code, Net\n") && report.contains("Whether your project approves this is not checked here.")
+    }
+}
+
+test "every package of the project without limits is named" {
+    provide { std.sys.MemFs, Unreachable } {
+        for folder in ["a", "b", "c", "d"] { std.sys.Fs.make_dir_all("/w/$folder")? }
+        for (path, text) in [
+            ("/w/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\", \"d\"] }"), ("/w/a/package.blood", "Package { name: \"a\", caps: [] }"),
+            ("/w/b/package.blood", "Package { name: \"b\\u{1b}|\" }"), ("/w/c/package.blood", "Package { name: \"\" }"),
+            ("/w/d/package.blood", "Package { name: \"${"x".repeat(5000)}\" }"), ("/old.lock", "Lock { deps: [] }"),
+        ] {
+            std.sys.write_text(path, text)?
+        }
+        assert run(["permissions", "/w"])?.0.ends_with("so they may do everything:\n    b?|, c, ${"x".repeat(100)}...\n")
+        assert run(["permissions", "--since", "/old.lock", "/w"])?.0.ends_with("so they may do everything: `b??`, `c`, `${"x".repeat(100)}...`\n")
+    }
+}

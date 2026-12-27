@@ -54,11 +54,10 @@ priv fn is_enough(version: str, wanted: str) -> bool {
 }
 
 /// The packages that the manifests of a project ask for.
-fn wanted_packages(root: Root) -> Vec<Wanted> needs { std.sys.Fs } fails { tahlil.Failure } {
+fn wanted_packages(root: Root, members: Vec<Root>) -> Vec<Wanted> needs { std.sys.Fs } fails { tahlil.Failure } {
     let out: Vec<Wanted> = []
     // Blood's packages always have the version of the Blood that builds the project.
     let blood_ref: Option<str> = if root.toolchain()? is .Some(version) { .Some("refs/tags/v$version") } else { .None }
-    let members = root.packages()?
     let names = Set.new<str>()
     let folders: Vec<Option<std.sys.FileId>> = []
     for package in members {

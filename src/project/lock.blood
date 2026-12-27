@@ -27,21 +27,31 @@ pub struct Package {
     /// The folder in the repository, or empty if the package is all of it.
     pub path: str
     pub test_only: bool
+    pub rights: Rights
+}
+
+/// The version of the tag, or the start of the commit. Never a text that somebody could have made up.
+pub fn Package.version_text(p: Package) -> str {
+    if tahlil.advisory.parse_version(p.tag) is .Some { return if p.tag.starts_with("v") { p.tag[1..].clone() } else { p.tag.clone() } }
+    if p.commit != "" { "commit ${p.commit[..7]}" } else { "without a version" }
+}
+
+/// Whether two locked packages come from the same folder of the same repository.
+pub fn Package.has_same_source(p: Package, other: Package) -> bool {
+    p.path == other.path && p.repository == other.repository && (p.repository != "" || p.url == other.url)
 }
 
 /// The packages of a project, or `.None` if it has no `package.lock`. A project that needs others but has no lock, or
 /// one that does not fit, is an error, because Blood cannot build it either.
 pub fn locked_packages(root: Root) -> Option<Vec<Package>> needs { std.sys.Fs } fails { tahlil.Failure } {
     let path = std.path.join(root.folder, "package.lock")
-    let wanted = wanted_packages(root)?
+    let members = root.packages()?
+    let wanted = wanted_packages(root, members)?
     let .Some(text) = read_file(path)? else {
         for w in wanted { if !(w.origin is .Here) { fail tahlil.Failure { message: "$path is missing, so tahlil cannot see the packages. Run `blood pkg lock`" } } }
         return .None
     }
-    let packages = try { read_lock(parse_record(path, text)?)? } catch {
-        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "$path: $message" }
-        tahlil.Failure { message, .. } => fail tahlil.Failure { message }
-    }
+    let packages = parse_lock(path, text)?
     let places = Map.new<str, u64>()
     for i in 0..packages.len() { places.insert(packages[i].name.clone(), i) }
     for w in wanted {
@@ -49,6 +59,19 @@ pub fn locked_packages(root: Root) -> Option<Vec<Package>> needs { std.sys.Fs } 
         if !fits { fail tahlil.Failure { message: "$path is out of date: `${w.name}` is missing there or is pinned to something else. Run `blood pkg lock`" } }
     }
     .Some(packages)
+}
+
+/// Reads a lock that does not have to fit a project, such as an older one.
+pub fn read_other_lock(path: str) -> Vec<Package> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let .Some(text) = read_file(path)? else { fail tahlil.Failure { message: "$path: there is no such file" } }
+    parse_lock(path, text)?
+}
+
+priv fn parse_lock(path: str, text: str) -> Vec<Package> fails { tahlil.Failure } {
+    let lock = parse_record(path, text)?
+    try { read_lock(lock)? } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "$path: $message" }
+    }
 }
 
 /// Reads a lock as strictly as Blood, so that a new kind of lock is not taken for one without packages.
@@ -117,6 +140,7 @@ priv fn read_package(record: tahlil.data.Record) -> Package fails { tahlil.data.
         hash,
         path: record.text("path")? ?? "",
         test_only: record.flag("test_only")?,
+        rights: read_rights(record)?,
     }
 }
 
