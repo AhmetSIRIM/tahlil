@@ -29,16 +29,35 @@ This does not mean that the project is safe. tahlil only compares versions with 
 that Blood and the packages have published on GitHub. It does not look at the code.
 ```
 
-## Build
+## Install
 
-There is no download yet, and the action below needs one. Install Blood in the version that `package.blood` names, then:
+Download the file for your computer from the [latest release](https://github.com/AhmetSIRIM/tahlil/releases/latest):
+`tahlil-linux-x86_64`, `tahlil-linux-arm64`, `tahlil-macos-x86_64` or `tahlil-macos-arm64`. For example:
+
+```sh
+curl -fLO https://github.com/AhmetSIRIM/tahlil/releases/download/v0.1.0/tahlil-macos-arm64
+curl -fLO https://github.com/AhmetSIRIM/tahlil/releases/download/v0.1.0/SHA256SUMS
+shasum -a 256 --check --ignore-missing SHA256SUMS &&
+  gh attestation verify tahlil-macos-arm64 --repo AhmetSIRIM/tahlil \
+    --signer-workflow AhmetSIRIM/tahlil/.github/workflows/release.yml &&
+  chmod +x tahlil-macos-arm64 &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo mv tahlil-macos-arm64 /usr/local/bin/tahlil
+```
+
+On Linux, use `sha256sum` instead of `shasum -a 256`. The checksum shows that the download is complete. The attestation
+shows that the release workflow of this repository built the file; this step needs the [GitHub
+CLI](https://cli.github.com), logged in. The files are not signed for macOS, so macOS blocks a file that a browser has
+downloaded. After the installation, `sudo xattr -d com.apple.quarantine /usr/local/bin/tahlil` allows it.
+
+tahlil is one file. To ask GitHub, it needs `curl` on the computer that it runs on.
+
+To build it yourself, install Blood in the version that `package.blood` names, then:
 
 ```sh
 blood pkg fetch
 blood build -o tahlil
 ```
-
-tahlil is one file. To ask GitHub, it needs `curl` on the computer that it runs on.
 
 ## Usage
 
