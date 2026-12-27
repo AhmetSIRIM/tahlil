@@ -319,3 +319,27 @@ func TestABloodThatDoesNotAnswerLeavesTheResultOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestNoProgramWithinTheLimitIsStarted(t *testing.T) {
+	c := newComputer(t)
+	around := filepath.Join(filepath.Dir(c.project), "Around")
+	c.project = filepath.Join(around, "app")
+	if err := os.MkdirAll(c.project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.write(filepath.Join(c.project, "package.blood"), manifest)
+	c.write(filepath.Join(c.project, "package.lock"), lock)
+	for _, name := range []string{"curl", "blood"} {
+		first := filepath.Join(around, "more", name)
+		if err := os.MkdirAll(first, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c.write(filepath.Join(first, name), "#!/bin/sh\necho started > \"$NOTE\"\n")
+		if code, output := c.run(first+":"+c.programs, "--within", around); code != 1 || !strings.Contains(output, "/Around, which is") {
+			t.Errorf("%s: status %d: %s", name, code, output)
+		}
+	}
+	if note, err := os.ReadFile(c.note); err == nil {
+		t.Errorf("a program was started: %s", note)
+	}
+}

@@ -1,0 +1,29 @@
+name: tahlil
+description: Looks for known vulnerabilities in the Blood version and the packages of a project.
+author: AhmetSIRIM
+
+inputs:
+  folder:
+    description: The folder of the project, inside the repository.
+    default: .
+  token:
+    description: The token that asks github.com for advisories. It only has to read public data.
+    default: ${{ github.server_url == 'https://github.com' && github.token || '' }}
+
+runs:
+  using: composite
+  steps:
+    # Not the first bash in PATH, and with -p it takes no functions or start files from the job.
+    - shell: /bin/bash --noprofile --norc -p -e -o pipefail {0}
+      run: '/bin/bash -p "$GITHUB_ACTION_PATH/scripts/action.sh"'
+      env:
+        # A step before could have named files of the repository here, and Linux would load them into bash.
+        LD_AUDIT: ''
+        LD_LIBRARY_PATH: ''
+        LD_PRELOAD: ''
+        TAHLIL_FOLDER: ${{ inputs.folder }}
+        TAHLIL_TOKEN: ${{ inputs.token }}
+
+branding:
+  icon: droplet
+  color: red
