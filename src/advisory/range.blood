@@ -63,15 +63,26 @@ priv fn parse_limit(part: str) -> Option<Limit> {
         else if part.starts_with("=") { (.Equal, 1) }
         else { (.Equal, 0) }
     let text = part[len..].trim()
-    // `1.0.0-1.2.0` is meant as a range, but it is also a valid pre-release. Only `-rc.1` and the like are sure.
+    // `1.0.0-1.2.0` is meant as a range, but it is also a valid pre-release. `-linux` and
+    // `-p1` are not in front of a version either. So only the usual names count.
     if text.contains("+") { return .None }
     if (try text.find("-")) is .Ok(at) {
-        let suffix = text[at + 1..]
-        let has_letter = suffix != "" && suffix.byte(0) >= 'a' && suffix.byte(0) <= 'z' && !suffix.starts_with("v")
-        if len == 0 || !has_letter { return .None }
+        if len == 0 || !is_pre_release(text[at + 1..].clone()) { return .None }
     }
     let .Some(version) = parse_version(text) else { return .None }
     .Some(Limit { comparison, version })
+}
+
+/// Whether a suffix is one of the usual names for a pre-release, with nothing but a number behind it.
+priv fn is_pre_release(suffix: str) -> bool {
+    for name in ["alpha", "beta", "rc", "preview", "pre", "dev"] {
+        if !suffix.starts_with(name) { continue }
+        let rest = suffix[name.len()..]
+        let is_number = true
+        for i in 0..rest.len() { if rest.byte(i) != '.' && (rest.byte(i) < '0' || rest.byte(i) > '9') { is_number = false } }
+        if is_number { return true }
+    }
+    false
 }
 
 priv fn Limit.holds_for(limit: Limit, version: semver.Version) -> bool {

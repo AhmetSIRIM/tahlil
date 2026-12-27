@@ -37,6 +37,10 @@ test "a dash between two versions is not a pre-release" {
     for range in ["0.0.16-0.0.22", "v0.0.20-v0.0.22", "0.0.20-22", "<= 0.0.22-0.0.24", "0.0.16+later", "0.0.16-later", "<8.0.0, 8.0.0-8.7.48"] {
         assert matched(range, "0.0.21") is .Unclear
     }
+    for suffix in ["linux", "darwin-arm64", "p1", "post1", "hotfix.1", "nightly", "to-0.0.23", "until-0.0.23", "v0.0.24", "rcx", "rc.1.x", "beta_1"] {
+        assert matched("<= 0.0.22-$suffix", "0.0.22") is .Unclear
+    }
+    for suffix in ["alpha", "beta.2", "rc1", "pre", "dev.3"] { assert matched("<= 0.0.22-$suffix", "0.0.22") is .Outside }
     assert matched("< 1.0.0-rc.2", "1.0.0-rc.1") is .Inside && matched("< 1.0.0-rc.2", "1.0.0") is .Outside
 }
 
