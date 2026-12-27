@@ -1,0 +1,81 @@
+namespace tahlil.advisory
+
+/// Answers with fixed text by address.
+layer GitHub.Stub(answers: Vec<(str, str)>): GitHub {
+    fn get(url: str) -> Response fails { tahlil.Failure } {
+        for answer in answers {
+            if answer.0 == url {
+                return try { parse_response(answer.1)? } catch { NotHttp { .. } => fail tahlil.Failure { message: "not HTTP" } }
+            }
+        }
+        fail tahlil.Failure { message: "nobody expected $url" }
+    }
+}
+
+priv const FIRST: str = "https://api.github.com/repos/a/b/security-advisories?per_page=100"
+
+priv fn page(id: str) -> str {
+    "[{\"ghsa_id\":\"GHSA-aaaa-aaaa-$id\",\"state\":\"published\",\"summary\":\"s\"}]"
+}
+
+priv fn fetched(answers: Vec<(str, str)>) -> str {
+    provide { GitHub.Stub(answers) } {
+        try { std.text.join([a.id.clone() for a in fetch_advisories("a/b")?], " ") } catch { tahlil.Failure { message, .. } => message }
+    }
+}
+
+test "all pages are read, also behind a redirect" {
+    assert fetched([
+        (FIRST, "HTTP/2 301 \r\nLocation: https://api.github.com/repositories/7/security-advisories\r\n\r\n{}"),
+        ("https://api.github.com/repositories/7/security-advisories", "HTTP/2 200 \r\nLink: <https://api.github.com/x?before=1>; rel=\"prev\", <https://api.github.com/x?after=2>; rel=\"next\"\r\n\r\n${page("1111")}"),
+        ("https://api.github.com/x?after=2", "HTTP/2 200 \r\nlink: <https://api.github.com/x?before=1>; rel=\"prev\"\r\n\r\n${page("2222")}"),
+    ]) == "GHSA-aaaa-aaaa-1111 GHSA-aaaa-aaaa-2222"
+}
+
+test "a missing page is an error and not a shorter list" {
+    let link = "Link: <https://api.github.com/x?after=2>; rel=\"next\""
+    assert fetched([(FIRST, "HTTP/2 200 \r\n$link\r\n\r\n${page("1111")}")]) == "nobody expected https://api.github.com/x?after=2"
+    let endless = "HTTP/2 200 \r\nLink: <$FIRST>; rel=\"next\"\r\n\r\n[]"
+    assert fetched([(FIRST, endless)]) == "GitHub sends the advisories of a/b in too many parts"
+}
+
+test "no answer of GitHub other than a list counts as clean" {
+    assert fetched([(FIRST, "HTTP/2 404 \r\n\r\n{}")]) == "there is no repository a/b on GitHub, or it is private"
+    assert fetched([(FIRST, "HTTP/2 401 \r\n\r\n{}")]) == "GitHub does not accept the token in GH_TOKEN or GITHUB_TOKEN"
+    for head in ["429 ", "403 \r\nX-RateLimit-Remaining: 0", "403 \r\nRetry-After: 60"] {
+        assert fetched([(FIRST, "HTTP/2 $head\r\n\r\n{}")]).starts_with("GitHub takes no more requests for now")
+    }
+    assert fetched([(FIRST, "HTTP/2 403 \r\nX-RateLimit-Remaining: 5\r\n\r\n{}")]) == "GitHub answers with status 403 for a/b"
+    assert fetched([(FIRST, "HTTP/2 500 \r\n\r\n[]")]) == "GitHub answers with status 500 for a/b"
+    assert fetched([(FIRST, "HTTP/2 200 \r\n\r\n{}")]) == "cannot read the advisories of a/b: it is not a list"
+}
+
+test "interim answers are skipped and damaged ones refused" {
+    let early = parse_response("HTTP/2 103 \r\nlink: <a>\r\n\r\nHTTP/2 200 \r\nETag: \"x: y\"\r\n\r\nbody\r\n\r\nmore")?
+    assert early.status == 200 && early.header("etag") == "\"x: y\"" && early.header("link") == "" && early.body == "body\r\n\r\nmore"
+    for text in ["", "HTTP/2 200", "[]\r\n\r\n", "HTTP/2 \r\n\r\n", "HTTP/2 2000\r\n\r\n", "HTTP/2 200 \r\nno colon\r\n\r\n", "HTTP/2 100 \r\n\r\n"] {
+        assert (try parse_response(text)).is_err()
+    }
+}
+
+test "the token goes only to the GitHub API and never into the arguments" {
+    let config = curl_config(FIRST, "secret")?
+    assert config.contains("header = \"Authorization: Bearer secret\"\n") && config.contains("url = \"$FIRST\"\n")
+    assert !config.contains("location")
+    assert !curl_config(FIRST, "")?.contains("Authorization")
+    for url in ["http://api.github.com/x", "https://api.github.com.example.com/", "https://api.github.com@example.com/", "", "https://api.github.com/\"\nurl = \"x", "https://api.github.com/a b"] {
+        assert (try curl_config(url, "secret")).is_err()
+    }
+}
+
+test "the token comes from the environment and cannot carry other settings" {
+    provide { std.sys.Env.Test } {
+        assert token()? == ""
+        std.sys.Env.Test.set("GITHUB_TOKEN", "ghs_a.B-1")
+        assert token()? == "ghs_a.B-1"
+        std.sys.Env.Test.set("GH_TOKEN", "first")
+        assert token()? == "first"
+        std.sys.Env.Test.set("GH_TOKEN", "a\"\nurl = \"https://example.com")
+        assert (try token()).is_err()
+    }
+}

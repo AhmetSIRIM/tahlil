@@ -1,0 +1,135 @@
+namespace tahlil.advisory
+
+priv const API: str = "https://api.github.com/"
+
+/// Answers are lists of at most 100 advisories, so a larger one is not what was asked for.
+priv const MAX_ANSWER_LEN: u64 = 32 * 1024 * 1024
+
+/// A repository with more pages than this gives an error, never a part of its advisories.
+priv const MAX_REQUESTS: u64 = 50
+
+/// Sends one GET request to the GitHub API.
+pub service GitHub { fn get(url: str) -> Response fails { tahlil.Failure } }
+
+/// Asks through curl, because Blood's own TLS has not been audited and a forged answer would hide a vulnerability.
+pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
+    fn get(url: str) -> Response fails { tahlil.Failure } {
+        let command = std.sys.command("curl")
+        // `-q` has to be first: it keeps the settings in ~/.curlrc out.
+        command.args = ["-q", "--config", "-"]
+        // The folder of the project belongs to a stranger.
+        command.cwd = "/"
+        let output = run(command, curl_config(url, token()?)?)?
+        match output.status {
+            .Code(0) => {}
+            .Code(63) => fail tahlil.Failure { message: "the answer of GitHub is too large" }
+            .Code(code) => {
+                let said = output.stderr.trim()
+                fail tahlil.Failure { message: "cannot reach GitHub: ${if said == "" { "curl ended with status $code" } else { said }}" }
+            }
+            _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped" }
+        }
+        try { parse_response(output.stdout)? } catch {
+            NotHttp { .. } => fail tahlil.Failure { message: "the answer of GitHub cannot be read" }
+        }
+    }
+}
+
+priv fn run(command: std.sys.Command, input: str) -> std.sys.Output needs { std.sys.Process } fails { tahlil.Failure } {
+    try {
+        let child = std.sys.spawn_stdin(command)?
+        try { child.write_all(input)? } catch {
+            e => {
+                child.abort()
+                fail e
+            }
+        }
+        child.close()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail tahlil.Failure { message: "curl is not installed, and tahlil needs it to ask GitHub" } }
+            fail tahlil.Failure { message: "cannot run curl: $kind" }
+        }
+    }
+}
+
+/// The settings for one request. They go through a pipe, because other users can see the arguments of a program and
+/// the token is secret. Redirects are not followed here, so that the token goes to no other server.
+fn curl_config(url: str, token: str) -> str fails { tahlil.Failure } {
+    if !is_api_url(url) { fail tahlil.Failure { message: "GitHub names an address outside of its API" } }
+    let lines: Vec<str> = [
+        "url = \"$url\"",
+        "proto = \"=https\"",
+        "globoff",
+        "silent",
+        "show-error",
+        "include",
+        "suppress-connect-headers",
+        "connect-timeout = 10",
+        "max-time = 60",
+        "max-filesize = $MAX_ANSWER_LEN",
+        "user-agent = \"tahlil\"",
+        "header = \"Accept: application/vnd.github+json\"",
+        "header = \"X-GitHub-Api-Version: 2022-11-28\"",
+    ]
+    if token != "" { lines.push("header = \"Authorization: Bearer $token\"") }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+/// Whether a URL belongs to the GitHub API and has no character with a meaning in the settings of curl.
+fn is_api_url(url: str) -> bool {
+    if !url.starts_with(API) { return false }
+    for i in 0..url.len() {
+        let c = url.byte(i)
+        if c <= ' ' || c >= 0x7f || c == '"' || c == '\\' { return false }
+    }
+    true
+}
+
+/// The token from the environment, or an empty text. The names are those that the GitHub CLI reads.
+fn token() -> str needs { std.sys.Env } fails { tahlil.Failure } {
+    for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
+        let value = std.sys.Env.var(name) ?? ""
+        if value == "" { continue }
+        for i in 0..value.len() {
+            let c = value.byte(i)
+            let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+            if !plain { fail tahlil.Failure { message: "$name does not hold a GitHub token" } }
+        }
+        return value
+    }
+    ""
+}
+
+/// All published advisories of a repository, given as `owner/name`.
+pub fn fetch_advisories(repository: str) -> Vec<Advisory> needs { GitHub } fails { tahlil.Failure } {
+    let out: Vec<Advisory> = []
+    let url = "${API}repos/$repository/security-advisories?per_page=100"
+    for _ in 0..MAX_REQUESTS {
+        let response = GitHub.get(url)?
+        if response.status == 301 || response.status == 302 || response.status == 307 || response.status == 308 {
+            // A repository that was renamed or moved.
+            url = response.header("location")
+            continue
+        }
+        if response.status != 200 { fail refused(repository, response) }
+        let found = try { parse_advisories(response.body)? } catch {
+            NotAdvisories { message } => fail tahlil.Failure { message: "cannot read the advisories of $repository: $message" }
+        }
+        out.append_move(move found)
+        url = next_page(response.header("link"))
+        if url == "" { return out }
+    }
+    fail tahlil.Failure { message: "GitHub sends the advisories of $repository in too many parts" }
+}
+
+priv fn refused(repository: str, response: Response) -> tahlil.Failure {
+    let used_up = response.header("x-ratelimit-remaining") == "0" || response.header("retry-after") != ""
+    let message = if response.status == 401 { "GitHub does not accept the token in GH_TOKEN or GITHUB_TOKEN" }
+        else if response.status == 429 || (response.status == 403 && used_up) {
+            "GitHub takes no more requests for now. Set GITHUB_TOKEN for a higher limit, or try again later"
+        }
+        else if response.status == 404 { "there is no repository $repository on GitHub, or it is private" }
+        else { "GitHub answers with status ${response.status} for $repository" }
+    tahlil.Failure { message }
+}

@@ -1,0 +1,55 @@
+namespace tahlil.advisory
+
+/// An HTTP answer as `curl --include` prints it.
+@derive(Eq, Show)
+pub struct Response {
+    pub status: u64
+    /// Names are in lower case.
+    pub headers: Vec<(str, str)>
+    pub body: str
+}
+
+/// Bytes that are not an HTTP answer.
+@derive(Copy, Eq, Show)
+pub struct NotHttp {}
+
+/// The value of a header, or an empty text.
+pub fn Response.header(r: Response, name: str) -> str {
+    for i in 0..r.headers.len() { if r.headers[i].0 == name { return r.headers[i].1.clone() } }
+    ""
+}
+
+/// Splits the output of curl into head and body. Heads of interim answers, such as `103 Early Hints`, are skipped.
+pub fn parse_response(text: str) -> Response fails { NotHttp } {
+    let at: u64 = 0
+    loop {
+        let end = text.find_from("\r\n\r\n", at) ?? fail NotHttp {}
+        let head = text[at..end].clone()
+        at = end + 4
+        let lines = head.split("\r\n")
+        let words = lines[0].split(" ")
+        if !lines[0].starts_with("HTTP/") || words.len() < 2 || words[1].len() != 3 { fail NotHttp {} }
+        let status = std.num.parse_u64(words[1]) ?? fail NotHttp {}
+        if status < 200 { continue }
+        let headers: Vec<(str, str)> = []
+        for i in 1..lines.len() {
+            let colon = lines[i].find(":") ?? fail NotHttp {}
+            headers.push((std.text.ascii_lower_str(lines[i][..colon].clone()), lines[i][colon + 1..].trim().clone()))
+        }
+        return Response { status, headers, body: text[at..].clone() }
+    }
+}
+
+/// The address of the next page in a `Link` header, or an empty text on the last page.
+pub fn next_page(link: str) -> str {
+    for part in link.split(",") {
+        let pieces = part.split(";")
+        let address = pieces[0].trim()
+        for i in 1..pieces.len() {
+            if pieces[i].trim() == "rel=\"next\"" && address.starts_with("<") && address.ends_with(">") {
+                return address[1..address.len() - 1].clone()
+            }
+        }
+    }
+    ""
+}

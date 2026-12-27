@@ -1,0 +1,114 @@
+namespace tahlil.advisory
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Critical, High, Medium, Low, Unknown }
+
+pub fn Severity.rank(s: Severity) -> u64 {
+    match s { .Critical => 0, .High => 1, .Medium => 2, .Low => 3, .Unknown => 4 }
+}
+
+pub fn Severity.word(s: Severity) -> str {
+    match s { .Critical => "critical", .High => "high", .Medium => "medium", .Low => "low", .Unknown => "severity unknown" }
+}
+
+/// The versions of one package that an advisory is about.
+@derive(Eq, Show)
+pub struct Affected {
+    pub package: str
+    pub range: str
+    pub fixed: str
+}
+
+/// A published security advisory of a GitHub repository.
+@derive(Eq, Show)
+pub struct Advisory {
+    pub id: str
+    pub summary: str
+    pub severity: Severity
+    pub affected: Vec<Affected>
+}
+
+/// An answer that is not a list of advisories.
+@derive(Eq, Show)
+pub struct NotAdvisories { pub message: str }
+
+/// Reads the answer of GitHub for `/repos/{owner}/{repo}/security-advisories`. Advisories that were withdrawn are
+/// left out. Anything unexpected is an error, because a skipped advisory would look like a clean result.
+pub fn parse_advisories(body: str) -> Vec<Advisory> fails { NotAdvisories } {
+    let answer = try { std.json.Value.parse(body)? } catch {
+        std.json.Bad { .. } => fail NotAdvisories { message: "it is not JSON" }
+    }
+    if !answer.is_array() { fail NotAdvisories { message: "it is not a list" } }
+    let out: Vec<Advisory> = []
+    for i in 0..answer.len() {
+        let .Some(item) = answer.at_view(i) else { fail NotAdvisories { message: "it is not a list" } }
+        if read_advisory(item)? is .Some(advisory) { out.push(advisory.clone()) }
+    }
+    out
+}
+
+priv fn read_advisory(item: std.json.Value) -> Option<Advisory> fails { NotAdvisories } {
+    let id = need_text(item, "ghsa_id")?
+    if !is_id(id) { fail NotAdvisories { message: "an advisory has a strange ID" } }
+    if need_text(item, "state")? != "published" || optional_text(item, "withdrawn_at")? != "" { return .None }
+    .Some(Advisory {
+        id,
+        summary: need_text(item, "summary")?,
+        severity: read_severity(optional_text(item, "severity")?),
+        affected: read_affected(item)?,
+    })
+}
+
+priv fn read_severity(word: str) -> Severity {
+    match word { "critical" => .Critical, "high" => .High, "medium" => .Medium, "low" => .Low, _ => .Unknown }
+}
+
+/// Whether a text has the form `GHSA-xxxx-xxxx-xxxx`. IDs become part of a link.
+pub fn is_id(text: str) -> bool {
+    let parts = text.split("-")
+    if parts.len() != 4 || parts[0] != "GHSA" { return false }
+    for i in 1..parts.len() {
+        if parts[i].len() != 4 { return false }
+        for k in 0..parts[i].len() {
+            let c = parts[i].byte(k)
+            if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { return false }
+        }
+    }
+    true
+}
+
+priv fn read_affected(item: std.json.Value) -> Vec<Affected> fails { NotAdvisories } {
+    let .Some(list) = item.get_view("vulnerabilities") else { return [] }
+    if list.is_null() { return [] }
+    if !list.is_array() { fail NotAdvisories { message: "the versions of an advisory are not a list" } }
+    let out: Vec<Affected> = []
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { fail NotAdvisories { message: "the versions of an advisory are not a list" } }
+        let package = match entry.get_view("package") {
+            .Some(p) => if p.is_null() { "" } else { optional_text(p, "name")? }
+            .None => ""
+        }
+        out.push(Affected {
+            package,
+            range: optional_text(entry, "vulnerable_version_range")?,
+            fixed: optional_text(entry, "patched_versions")?,
+        })
+    }
+    out
+}
+
+/// The text of a field, or an empty one if it is missing or null.
+priv fn optional_text(item: std.json.Value, key: str) -> str fails { NotAdvisories } {
+    let .Some(value) = item.get_view(key) else { return "" }
+    if value.is_null() { return "" }
+    match value.as_str() {
+        .Some(text) => text
+        .None => fail NotAdvisories { message: "the field `$key` of an advisory is not a text" }
+    }
+}
+
+priv fn need_text(item: std.json.Value, key: str) -> str fails { NotAdvisories } {
+    let text = optional_text(item, key)?
+    if text == "" { fail NotAdvisories { message: "an advisory has no `$key`" } }
+    text
+}
