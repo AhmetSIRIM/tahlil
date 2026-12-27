@@ -41,6 +41,9 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test
+      # Damages the manifest, the lock, the exceptions and the answer of GitHub in many ways, which are the same in every
+      # run. A failure names the seed that repeats it.
+      - run: blood test -k input --seeds 5000
 
   verify:
     name: Verify with real projects
