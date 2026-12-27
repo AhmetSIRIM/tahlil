@@ -49,7 +49,7 @@ pub fn write_report(scope: Scope, outcome: Outcome, exceptions: Exceptions = Exc
         out.push("This result is not complete:\n")
         for failure in outcome.failures { out.push("  ${printable(failure)}\n") }
         if scope.blood.missing != "" { out.push("  ${printable(scope.blood.missing)}\n") }
-        if outcome.failures.is_empty() { out.push(scope_line(scope)) } else { out.push(origin(scope.blood)) }
+        if outcome.failures.is_empty() { out.push(scope_line(scope)) } else { out.push("${missed(scope)}${origin(scope.blood)}") }
         return out
     }
     for e in exceptions.valid {
@@ -114,9 +114,13 @@ priv fn doubts(findings: Vec<Finding>) -> str {
 priv fn scope_line(scope: Scope) -> str {
     let blood = if scope.blood.version == "" { "Checked only" } else { "Checked Blood ${scope.blood.version} and" }
     let .Some(packages) = scope.packages else { return "Checked Blood ${scope.blood.version}. There is no package.lock, so no packages were checked.\n${origin(scope.blood)}" }
-    let missed = scope.elsewhere.len()
-    if missed == 0 { return "$blood ${count(packages, "package", "packages")}.\n${origin(scope.blood)}" }
-    "$blood ${packages - missed} of ${count(packages, "package", "packages")}. Not on GitHub, so not checked: ${printable(std.text.join(scope.elsewhere, ", "))}.\n${origin(scope.blood)}"
+    let left = scope.elsewhere.len()
+    if left == 0 { return "$blood ${count(packages, "package", "packages")}.\n${origin(scope.blood)}" }
+    "$blood ${packages - left} of ${count(packages, "package", "packages")}. ${missed(scope)}${origin(scope.blood)}"
+}
+
+priv fn missed(scope: Scope) -> str {
+    if scope.elsewhere.is_empty() { "" } else { "Not on GitHub, so not checked: ${printable(std.text.join(scope.elsewhere, ", "))}.\n" }
 }
 
 /// Nothing keeps an installed version the same on another computer.

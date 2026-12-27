@@ -4,7 +4,7 @@ test "the checkout is the nearest folder with a .git, or the project" {
     provide { std.sys.MemFs } {
         for folder in ["/repo/.git", "/repo/sub/app", "/repo/module/app", "/alone"] { std.sys.Fs.make_dir_all(folder)? }
         std.sys.write_text("/repo/module/.git", "gitdir: ../.git/modules/module")?
-        for (folder, want) in [("/repo", "/repo"), ("/repo/sub/app", "/repo"), ("/repo/module/app", "/repo/module"), ("/alone", "/alone")] {
+        for (folder, want) in [("/repo", "/repo"), ("/repo/sub/app", "/repo"), ("/repo/module/app", "/repo/module"), ("/repo/module", "/repo/module"), ("/alone", "/alone")] {
             assert Root { folder: folder.clone(), path: "", manifest: tahlil.data.Record { tag: "Package", fields: [] } }.checkout() == want
         }
     }

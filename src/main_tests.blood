@@ -1,5 +1,22 @@
 namespace tahlil
 
+test "a program is not used if tahlil cannot tell where it is from" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bin")?
+        std.sys.Fs.make_dir_all("/p/bin")?
+        std.sys.Fs.make_dir_all("/usr")?
+        std.sys.write_text("/bin/curl", "")?
+        assert !is_inside("/bin/curl", "/p")? && is_inside("/bin/curl", "/bin")? && is_inside("/bin/curl", "/")?
+        assert (try is_inside("/bin/curl", "/gone")) is .Err && (try is_inside("/bin/gone", "/p")) is .Err
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PATH", "/bin:/p/bin:bin::/gone:/usr"), ("GH_TOKEN", "a"), ("HOME", "/h"), ("GITHUB_TOKEN", "b")])?), std.sys.SystemProcess, Machine.Local } {
+            assert Machine.find("curl", "/p")? == .Some(Program { path: "/bin/curl", env: ["HOME=/h", "PATH=/bin:/usr"] })
+            assert Machine.find("blood", "/p")? is .None
+            assert (try Machine.find("curl", "/gone")) is .Err(Failure { message, .. }) && message.starts_with("cannot follow the way to the program /bin/curl: ")
+            assert (try Machine.find("curl", "/bin")) is .Err(Failure { message, .. }) && message == "the program `curl` is /bin/curl, and the way to it leads through /bin, which is the project or the Git repository around it. tahlil runs nothing from there, so put another `curl` first in PATH"
+        }
+    }
+}
+
 priv const LINES: str = """
     [{"ghsa_id":"GHSA-aaaa-aaaa-1111","state":"published","severity":"low","summary":"Small","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.22","patched_versions":"0.0.23"}]},
      {"ghsa_id":"GHSA-aaaa-aaaa-2222","state":"published","severity":"critical","summary":"Bad \\u001b[31m","vulnerabilities":[{"vulnerable_version_range":"<= 0.0.24","patched_versions":null}]}]
@@ -89,6 +106,7 @@ test "a version that is too large to compare is an error" {
         let huge = "0.0.99999999999999999999999999"
         assert ran(["/p", "--blood-version", huge.clone()], 200, "[]").1 == 2
         assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package { toolchain: \"$huge\" }")]) == ("cannot read the version $huge", 1)
+        assert unpinned(["/p", "--blood-version", "0.0.25"], "[]", "[]", [("package.blood", "Package { toolchain: \"$huge\" }")]) == ("cannot read the version $huge", 1)
     }
 }
 

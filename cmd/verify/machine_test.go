@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,16 @@ func TestNoProgramOfTheProjectIsStarted(t *testing.T) {
 				c.link(filepath.Join(c.project, "way"), filepath.Join(c.programs, "more"))
 				return filepath.Join(c.programs, "more")
 			},
+			"a link to a folder outside that has a link to a program of the project": func(c computer) string {
+				c.write(filepath.Join(c.project, "bin", "tool"), trap)
+				other := filepath.Join(c.programs, "other")
+				if err := os.Mkdir(other, 0o755); err != nil {
+					c.t.Fatal(err)
+				}
+				c.link("other", filepath.Join(c.programs, "more"))
+				c.link("../../Project/bin/tool", filepath.Join(other, name))
+				return filepath.Join(c.programs, "more")
+			},
 			"a way back up": func(c computer) string {
 				c.write(filepath.Join(c.project, "bin", name), trap)
 				return filepath.Join(c.programs, "..", "Project", "bin")
@@ -139,7 +150,7 @@ func TestNoProgramOfTheProjectIsStarted(t *testing.T) {
 		} {
 			c := newComputer(t)
 			code, output := c.run(prepare(c) + ":" + c.programs)
-			if code != 1 || !strings.Contains(output, "leads through the project") || strings.Contains(output, "No known") {
+			if code != 1 || !strings.Contains(output, "/Project, which is the project or the Git repository around it") || strings.Contains(output, "No known") {
 				t.Errorf("%s in %s: status %d: %s", name, place, code, output)
 			}
 			if _, err := os.Stat(c.note); err == nil {
@@ -151,23 +162,80 @@ func TestNoProgramOfTheProjectIsStarted(t *testing.T) {
 
 func TestNoProgramOfTheRepositoryAroundTheProjectIsStarted(t *testing.T) {
 	for _, name := range []string{"curl", "blood"} {
+		for kind, mark := range map[string]func(c computer, path string){
+			"a folder": func(c computer, path string) {
+				if err := os.Mkdir(path, 0o755); err != nil {
+					c.t.Fatal(err)
+				}
+			},
+			"a file":                func(c computer, path string) { c.write(path, "gitdir: ../elsewhere") },
+			"a link":                func(c computer, path string) { c.link(c.programs, path) },
+			"a link to nothing":     func(c computer, path string) { c.link("missing", path) },
+			"a link without an end": func(c computer, path string) { c.link(".git", path) },
+		} {
+			c := newComputer(t)
+			tools, app := filepath.Join(c.project, "tools"), filepath.Join(c.project, "app")
+			for _, folder := range []string{tools, app} {
+				if err := os.Mkdir(folder, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mark(c, filepath.Join(c.project, ".git"))
+			for _, file := range []string{"package.blood", "package.lock"} {
+				if err := os.Rename(filepath.Join(c.project, file), filepath.Join(app, file)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.write(filepath.Join(tools, name), "#!/bin/sh\necho started > \"$NOTE\"\n")
+			code, output := c.run(tools+":"+c.programs, "app")
+			if _, err := os.Stat(c.note); err == nil || code != 1 || !strings.Contains(output, "/Project, which is the project or the Git repository around it") {
+				t.Errorf("%s with %s: status %d: %s", name, kind, code, output)
+			}
+		}
+	}
+}
+
+// Many tools are installed as a script that looks for its interpreter in PATH.
+func TestAScriptOutsideFindsNoProgramOfTheProject(t *testing.T) {
+	c := newComputer(t)
+	c.write(filepath.Join(c.project, "bin", "helper"), "#!/bin/sh\necho started > \"$NOTE\"\n")
+	c.link(filepath.Join(c.project, "bin"), filepath.Join(c.programs, "more"))
+	c.write(filepath.Join(c.programs, "curl"), "#!/bin/sh\nhelper\nprintf 'HTTP/2 200 \\r\\n\\r\\n[]'\n")
+	c.write(filepath.Join(c.programs, "blood"), "#!/bin/sh\nhelper\noutside\necho 'blood 0.0.25'\n")
+	c.write(filepath.Join(c.programs, "outside"), "#!/bin/sh\necho found > \"$NOTE.outside\"\n")
+	for _, first := range []string{filepath.Join(c.project, "bin"), filepath.Join(c.programs, "more"), "Project/bin", ""} {
+		code, output := c.run(first + ":" + c.programs)
+		if _, err := os.Stat(c.note); err == nil || code != 0 {
+			t.Errorf("%s: status %d, %v: %s", first, code, err, output)
+		}
+		if _, err := os.Stat(c.note + ".outside"); err != nil {
+			t.Errorf("%s: a program beside the script was not found", first)
+		}
+	}
+}
+
+// Without letter case in the file system, this is a second name of the project. With it, there is no such folder.
+func TestAnotherLetterCaseDoesNotHideTheProject(t *testing.T) {
+	for _, name := range []string{"curl", "blood"} {
 		c := newComputer(t)
-		tools, app := filepath.Join(c.project, "tools"), filepath.Join(c.project, "app")
-		for _, folder := range []string{tools, app, filepath.Join(c.project, ".git")} {
-			if err := os.Mkdir(folder, 0o755); err != nil {
-				t.Fatal(err)
-			}
+		c.write(filepath.Join(c.programs, "blood"), goodBlood)
+		c.write(filepath.Join(c.project, "bin", name), "#!/bin/sh\necho started > \"$NOTE\"\n")
+		_, output := c.run(filepath.Join(filepath.Dir(c.project), "PROJECT", "bin") + ":" + c.programs)
+		if _, err := os.Stat(c.note); err == nil {
+			t.Errorf("%s was started: %s", name, output)
 		}
-		for _, file := range []string{"package.blood", "package.lock"} {
-			if err := os.Rename(filepath.Join(c.project, file), filepath.Join(app, file)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		c.write(filepath.Join(tools, name), "#!/bin/sh\necho started > \"$NOTE\"\n")
-		code, output := c.run(tools+":"+c.programs, "app")
-		if _, err := os.Stat(c.note); err == nil || code != 1 || !strings.Contains(output, "leads through the project") {
-			t.Errorf("%s: status %d: %s", name, code, output)
-		}
+	}
+}
+
+func TestALongChainOfLinksIsFollowed(t *testing.T) {
+	c := newComputer(t)
+	c.write(filepath.Join(c.programs, "link0"), goodBlood)
+	for i := range 20 {
+		c.link(fmt.Sprintf("./link%d", i), filepath.Join(c.programs, fmt.Sprintf("link%d", i+1)))
+	}
+	c.link("link20", filepath.Join(c.programs, "blood"))
+	if code, output := c.run(c.programs); code != 0 || !strings.Contains(output, "blood says here") {
+		t.Errorf("status %d: %s", code, output)
 	}
 }
 

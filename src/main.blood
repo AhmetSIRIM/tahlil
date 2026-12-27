@@ -96,11 +96,11 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
     input
 }
 
-/// The path of curl, or an empty text if it is not installed or not needed.
-fn find_curl(args: Vec<str>) -> str needs { std.sys.Fs, Machine } fails { Failure } {
+/// The program curl, or `.None` if it is not installed or not needed.
+fn find_curl(args: Vec<str>) -> Option<Program> needs { std.sys.Fs, Machine } fails { Failure } {
     let input = parse_args(args)?
-    if input.help || input.version || input.permissions { return "" }
-    Machine.find("curl", tahlil.project.find_root(input.folder)?.checkout())? ?? ""
+    if input.help || input.version || input.permissions { return .None }
+    Machine.find("curl", tahlil.project.find_root(input.folder)?.checkout())?
 }
 
 /// Does what the arguments ask for. Gives the text to print and the exit status.
@@ -112,7 +112,6 @@ fn run(args: Vec<str>) -> (str, u8) needs { std.sys.Fs, std.sys.Clock, Machine, 
     if input.permissions { return (show_permissions(root, input.since)?, 0) }
     let blood = blood_of(root, input.blood_version)?
     let parsed = tahlil.advisory.parse_version(blood.version)
-    if parsed is .None && blood.version != "" { fail Failure { message: "cannot read the version ${blood.version}" } }
     let exceptions = read_exceptions(root, input.folder)?
     let packages = tahlil.project.locked_packages(root)?
     let (others, elsewhere) = components_of(packages ?? [])
@@ -147,6 +146,7 @@ priv fn status_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> u8 
 /// is an error, because another version in its place would look like the pinned one.
 priv fn blood_of(root: tahlil.project.Root, asked: str) -> Blood needs { std.sys.Fs, Machine } fails { Failure } {
     let pinned = root.toolchain()?
+    if pinned is .Some(version) && tahlil.advisory.parse_version(version) is .None { fail Failure { message: "cannot read the version $version" } }
     if asked != "" { return Blood { version: asked.clone() } }
     if pinned is .Some(version) { return Blood { version } }
     try {

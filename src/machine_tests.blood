@@ -2,26 +2,26 @@ namespace tahlil
 
 /// A computer with curl and without Blood.
 layer NoBlood: Machine {
-    fn find(name: str, project: str) -> Option<str> fails { Failure } { if name == "curl" { .Some("/usr/bin/curl") } else { .None } }
-    fn version_line(program: str) -> str fails { Failure } { fail Failure { message: "$program was started" } }
+    fn find(name: str, project: str) -> Option<Program> fails { Failure } { if name == "curl" { .Some(Program { path: "/usr/bin/curl" }) } else { .None } }
+    fn version_line(program: Program) -> str fails { Failure } { fail Failure { message: "${program.path} was started" } }
 }
 
 /// A computer where Blood prints a line, or fails if there is none.
 priv layer Prints(line: str): Machine {
-    fn find(name: str, project: str) -> Option<str> fails { Failure } { .Some("/bin/$name") }
-    fn version_line(program: str) -> str fails { Failure } {
-        if line == "" { fail Failure { message: "`$program --version` ends with an error" } }
+    fn find(name: str, project: str) -> Option<Program> fails { Failure } { .Some(Program { path: "/bin/$name" }) }
+    fn version_line(program: Program) -> str fails { Failure } {
+        if line == "" { fail Failure { message: "`${program.path} --version` ends with an error" } }
         line.clone()
     }
 }
 
 /// A computer where the project brings a program along.
 priv layer Brings(own: str): Machine {
-    fn find(name: str, project: str) -> Option<str> fails { Failure } {
+    fn find(name: str, project: str) -> Option<Program> fails { Failure } {
         if name == own { fail Failure { message: "$name belongs to $project" } }
-        .Some("/bin/$name")
+        .Some(Program { path: "/bin/$name" })
     }
-    fn version_line(program: str) -> str fails { Failure } { "blood 0.0.25\n" }
+    fn version_line(program: Program) -> str fails { Failure } { "blood 0.0.25\n" }
 }
 
 priv layer Answers(blood: str, package: str): tahlil.advisory.GitHub {
@@ -113,6 +113,15 @@ test "with a part of the answers there is a report, and without any there is an 
     }
 }
 
+test "a reason is given once, and packages that are not on GitHub are named without all answers" {
+    provide { Prints("blood 0.0.25\n") } {
+        let locked = "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}${dep("far", "https://gitlab.com/o/r", TAG)}] }"
+        let sources: Vec<str> = ["Dep { name: \"$name\", source: .Git { url: \"$url\", tag: \"v1.0.0\" } }" for (name, url) in [("a", "https://github.com/o/r"), ("far", "https://gitlab.com/o/r")]]
+        let (report, _) = unpinned(["/p"], "[]", "", [("package.lock", locked), ("package.blood", "Package { deps: [${std.text.join(sources, ", ")}] }")])
+        assert report.starts_with("This result is not complete:\n  GitHub answers with status 500 for o/r\nNot on GitHub, so not checked: far.\n")
+    }
+}
+
 test "the source of the version is named in every report" {
     let origin = "The project does not pin a Blood version. 0.0.25 is what /bin/blood says here"
     let far = lock().replace("github.com", "gitlab.com")
@@ -151,11 +160,11 @@ test "a program of the project is not used" {
         std.sys.Fs.make_dir_all("/p/src")?
         std.sys.write_text("/p/package.blood", "Package {}")?
         assert (try find_curl(["/p/src"])) is .Err(Failure { message: "curl belongs to /p", .. })
-        for line in ["permissions /p", "--help", "--version"] { assert find_curl(line.split(" "))? == "" }
+        for line in ["permissions /p", "--help", "--version"] { assert find_curl(line.split(" "))? is .None }
     }
     provide { NoBlood, std.sys.MemFs } {
         std.sys.write_text("/package.blood", "Package {}")?
-        assert find_curl(["/"])? == "/usr/bin/curl"
+        assert find_curl(["/"])? == .Some(Program { path: "/usr/bin/curl" })
     }
 }
 

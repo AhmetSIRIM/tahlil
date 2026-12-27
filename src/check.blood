@@ -132,7 +132,7 @@ priv fn check_repository(repository: str, components: Vec<Component>, mut out: O
     for advisory in listing.advisories {
         if compare(advisory, components, names, mut commits) is .Some(finding) { out.findings.push(finding.clone()) }
     }
-    if commits.failure != "" { out.failures.push(commits.failure.clone()) }
+    if commits.failure != "" && !out.failures.contains(commits.failure) { out.failures.push(commits.failure.clone()) }
 }
 
 priv fn compare(advisory: tahlil.advisory.Advisory, components: Vec<Component>, names: Set<str>, mut commits: Commits) -> Option<Finding>

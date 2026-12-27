@@ -169,12 +169,13 @@ look at:
 
 If tahlil cannot get all advisories or cannot read them, you get an error or a result that is called not complete, and never
 a clean one. If an advisory does not say in a readable way which versions it is about, tahlil shows it and says so.
-Advisories that were withdrawn do not count, but the report mentions them. If GitHub calls an advisory published and
+Advisories that were withdrawn do not count, but a complete report mentions them. If GitHub calls an advisory published and
 withdrawn at the same time, tahlil says that it cannot tell.
 
 tahlil only reads manifests, lock files and `tahlil.exceptions`. It never builds or runs the project. It starts two
 programs of your computer: `curl` to ask GitHub, and `blood --version` if neither the project nor you name a version. If
 the way from `PATH` to one of them leads through the project or the Git repository around it, tahlil does not start it.
+Both get a `PATH` without such folders, and an environment without your GitHub token. curl gets the token through a pipe.
 
 ## Why curl
 
