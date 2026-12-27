@@ -107,7 +107,7 @@ test "a branch or an odd tag is not taken for a version" {
 }
 
 test "packages that are not on GitHub are named" {
-    for url in ["https://gitlab.com/o/r", "", "https://github.com.example.com/o/r", "https://example.com/github.com/o/r", "git@gitlab.com:o/r.git"] {
+    for url in ["https://gitlab.com/o/r", "", "https://github.com.example.com/o/r", "https://example.com/github.com/o/r", "git@gitlab.com:o/r.git", "/abs/path/lib", "file:///abs/path/lib"] {
         let (report, status, requests) = looked_at("Lock { deps: [${dep("a", url, "ref: \"refs/tags/v1.0.0\"")}] }", [NONE])
         assert status == 0 && requests == 1
         assert report.contains("Checked Blood 0.0.25 and 0 of 1 package. Not on GitHub, so not checked: a.\n")
@@ -127,7 +127,7 @@ test "every way to write an address on GitHub is understood" {
 }
 
 test "an address that cannot be read is an error and is not printed" {
-    for url in ["https://github%2ecom/o/r", "https:///github.com/o/r", "https://me:SECRET@github.com/o"] {
+    for url in ["https://github%2ecom/o/r", "https:///github.com/o/r", "//github.com/o/r", "https://me:SECRET@github.com/o"] {
         let (message, status, _) = looked_at("Lock { deps: [${dep("a", url, "")}] }", [NONE])
         assert status == 1 && message.contains("`a`: ") && !message.contains("SECRET")
     }

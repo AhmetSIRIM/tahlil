@@ -4,7 +4,8 @@ namespace tahlil.project
 /// does not name a repository is refused, because "not on GitHub" would be wrong.
 pub fn github_repository(url: str) -> str fails { tahlil.data.Unexpected } {
     let text = std.text.ascii_lower_str(url.trim())
-    if text == "" || text.starts_with("file://") { return "" }
+    let is_local = text.starts_with("file://") || (text.starts_with("/") && !text.starts_with("//"))
+    if text == "" || is_local { return "" }
     let (rest, has_scheme) = if (try text.split_once("://")) is .Ok(halves) { (halves.after.clone(), true) } else { (text, false) }
     let end: u64 = 0
     while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' { end += 1 }
