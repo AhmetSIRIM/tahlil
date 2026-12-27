@@ -34,6 +34,12 @@ test "reads a manifest with comments, nested values and either kind of separator
     assert package.field("deps") is .Some(.List(deps)) && deps.len() == 2 && deps[1] is .Record(b) && b.field("allow_ffi") is .Some(.Name(word)) && word == "true"
 }
 
+test "a file can start and break its lines in every way that Blood accepts" {
+    for text in ["\u{feff}P { a: \"1\" }", "#!/usr/bin/env x\nP { a: \"1\" }", "P {\r a: \"1\" // c\r b: 2\r}", "\u{c}P { a: \"1\" }"] {
+        assert parse(text)? is .Record(record) && record.text("a")? == .Some("1")
+    }
+}
+
 test "a field of the wrong kind is an error, not a missing field" {
     let .Record(package) = parse("Package { toolchain: 22, members: [1], name: \"a\" }")? else { return }
     assert (try package.text("toolchain")).is_err()
@@ -44,6 +50,10 @@ test "a field of the wrong kind is an error, not a missing field" {
 test "reads texts as Blood does" {
     assert text_of(r#""a\n\t\\\"\u{e9}$$x""#) == "a\n\t\\\"é$$x"
     assert text_of(r##"r#"a"\n"#"##) == r##"a"\n"##
+    assert text_of("\"1 $$ 2$$\"") == "1 $$ 2$$" && text_of("\"a\nb\"") == "a\nb"
+    assert text_of(r#""\x41\x7f\'""#) == "A\u{7f}'"
+    for bad in [r#""\x80""#, r#""\x4""#, r#""\x+1""#] { assert text_of(bad) == "refused: unknown escape in a text" }
+    assert text_of(r#""a ${name}""#) == "refused: a text with a value in it is not plain data"
     assert text_of(r#""a $name""#) == "refused: a text with a value in it is not plain data"
     assert text_of(r#""\u{d800}""#) == "refused: unknown escape in a text"
     assert text_of(r#""\q""#) == "refused: unknown escape in a text"
@@ -51,7 +61,7 @@ test "reads texts as Blood does" {
 
 test "damaged files are refused with the line" {
     assert problem("") == "1: expected a name"
-    assert problem("Package {\n  name: \"a\n}") == "2: a text does not end"
+    assert problem("Package {\n  name: \"a\n}") == "3: a text does not end"
     assert problem("Package {\n  name \"a\"\n}") == "2: expected `:` behind `name`"
     assert problem("Package { a: \"1\" b: \"2\" }") == "1: expected a comma or a new line"
     assert problem("Package { a: \"1\", a: \"2\" }") == "1: the field `a` is there twice"
