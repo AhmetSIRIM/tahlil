@@ -1,7 +1,7 @@
 namespace tahlil
 
-/// More of a name than this only happens in files that want to hide something.
-priv const MAX_NAME_LEN: u64 = 100
+/// Blood allows no longer names for packages.
+priv const MAX_NAME_LEN: u64 = 128
 
 priv const C_CODE: str = "C code"
 
@@ -17,7 +17,7 @@ pub fn list_permissions(packages: Vec<tahlil.project.Package>, open: Vec<str>) -
     let out: str = ""
     for p in packages {
         let all = permissions_of(p)
-        out.push("${p.name} ${p.version_text()}${if p.test_only { " (only in tests)" } else { "" }}\n")
+        out.push("${shorten(p.name)} ${shorten(p.version_text())}${if p.test_only { " (only in tests)" } else { "" }}\n")
         out.push("    ${if all.is_empty() { "nothing on its own" } else { std.text.join(all, ", ") }}\n")
     }
     if packages.is_empty() { out.push("The project has no packages from outside.\n") }

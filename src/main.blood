@@ -74,6 +74,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
                 }
             }
             "--since" => {
+                if input.since != "" { fail Failure.usage("--since was given twice") }
                 input.since = if i < args.len() { args[i].clone() } else { "" }
                 i += 1
                 if input.since == "" || input.since.starts_with("-") || !input.permissions { fail Failure.usage("--since belongs to `tahlil permissions` and needs an older package.lock") }

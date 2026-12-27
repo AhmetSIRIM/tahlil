@@ -111,7 +111,7 @@ test "a damaged or missing older lock is an error" {
     provide { std.sys.MemFs, Unreachable } {
         std.sys.write_text("/package.blood", "Package { name: \"p\" }")?
         assert (try run(["permissions", "--since", "/no.lock", "/"])) is .Err(Failure { status: 1, .. })
-        for line in ["permissions --since", "permissions --since --help", "--since /a", "permissions --blood-version 0.0.25", "permissions a b"] {
+        for line in ["permissions --since", "permissions --since /a --since /b", "permissions --since --help", "--since /a", "permissions --blood-version 0.0.25", "permissions a b"] {
             assert (try run(line.split(" "))) is .Err(Failure { status: 2, .. })
         }
     }
@@ -135,7 +135,7 @@ test "every package of the project without limits is named" {
         ] {
             std.sys.write_text(path, text)?
         }
-        assert run(["permissions", "/w"])?.0.ends_with("so they may do everything:\n    b?|, c, ${"x".repeat(100)}...\n")
-        assert run(["permissions", "--since", "/old.lock", "/w"])?.0.ends_with("so they may do everything: `b??`, `c`, `${"x".repeat(100)}...`\n")
+        assert run(["permissions", "/w"])?.0.ends_with("so they may do everything:\n    b?|, c, ${"x".repeat(128)}...\n")
+        assert run(["permissions", "--since", "/old.lock", "/w"])?.0.ends_with("so they may do everything: `b??`, `c`, `${"x".repeat(128)}...`\n")
     }
 }
