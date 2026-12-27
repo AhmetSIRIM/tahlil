@@ -108,9 +108,16 @@ test "shows only the permissions that are new" {
     let other = plain.replace("80dccb9", "90dccb9").replace("[.Net]", "[]")
     assert permissions(tagged, other).0.contains("| `a` | `commit 90dccb9` to `1.0.0` | `Net` |")
     assert permissions(plain, other).0.contains("| `a` | `commit 90dccb9` to `commit 80dccb9` | `Net` |")
-    // Somebody moved the tag.
-    let moved = tagged.replace("80dccb9", "90dccb9").replace("[.Net]", "[]")
-    assert permissions(tagged, moved).0.contains("| `a` | the same tag on another commit, `1.0.0` | `Net` |")
+    // Somebody moved the tag, or there is another one with the same version.
+    let moved = tagged.replace("80dccb9", "90dccb9").replace("[.Net]", "[.Fs]")
+    for tag in ["v1.0.0", "1.0.0"] {
+        assert permissions(tagged.replace("[.Net]", "[.Fs, .Net]"), moved.replace("v1.0.0", tag)).0.contains("| `a` | now another commit, `1.0.0` | `Net` |")
+    }
+    assert permissions(plain, plain.replace("80dccb9209", "80dccb9000").replace("[.Net]", "[]")).0.contains("| `a` | now another commit, `commit 80dccb9` | `Net` |")
+    // Nothing moved, or the lock does not say.
+    let vague = tagged.replace("commit: \"$COMMIT\"", "rev: \"main\"")
+    let cases: Vec<(str, str)> = [(tagged.clone(), tagged.clone()), (tagged.clone(), vague.clone()), (vague, tagged.clone())]
+    for (newer, older) in cases { assert permissions(newer, older.replace("[.Net]", "[]")).0.contains("| `a` | `1.0.0` | `Net` |") }
     // The version is the same, and only the permission is new.
     let (again, _) = permissions(locked("b", "caps: [.Net, .Fs]"), before)
     assert again.contains("| `b` | `commit 80dccb9` | `Fs` |\n") && again.contains("C code can do everything")

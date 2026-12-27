@@ -62,7 +62,8 @@ priv fn compare_package(old: Option<(tahlil.project.Package, str)>, now: tahlil.
     if before.test_only && !now.test_only { return ([], "no longer only in tests, $version") }
     let older = in_code(old_version)
     let has_moved = before.commit != "" && now.commit != "" && before.commit != now.commit
-    if older == version && has_moved && !version.starts_with("`commit ") { return (permissions_of(before), "the same tag on another commit, $version") }
+    // The names are the same for a tag that was moved, for `v1.0.0` and `1.0.0`, and for commits that begin alike.
+    if older == version && has_moved { return (permissions_of(before), "now another commit, $version") }
     // Without a version tag on one side, the names differ although the package stayed at the same commit.
     let is_same = older == version || (before.commit == now.commit && (older.starts_with("`commit ") || version.starts_with("`commit ")))
     (permissions_of(before), if is_same { version.clone() } else { "$older to $version" })
