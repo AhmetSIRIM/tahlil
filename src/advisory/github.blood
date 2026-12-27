@@ -8,6 +8,9 @@ priv const MAX_ANSWER_LEN: u64 = 32 * 1024 * 1024
 /// A repository with more pages than this gives an error, never a part of its advisories.
 priv const MAX_REQUESTS: u64 = 50
 
+/// Longer than the `max-time` in the settings, for a curl that did not read them.
+priv const CURL_TIMEOUT_NS: u64 = 90_000_000_000
+
 /// The end of the year 2099. A later time in an answer is not taken for one.
 priv const LAST_SECOND: u64 = 4_102_444_799
 
@@ -25,6 +28,7 @@ pub layer GitHub.Curl(program: Option<tahlil.Program>): GitHub needs { std.sys.E
         command.args = ["-q", "--config", "-"]
         // The folder of the project belongs to a stranger.
         command.cwd = "/"
+        command.timeout_ns = CURL_TIMEOUT_NS
         let token = token()?
         let output = run(command, curl_config(url, token)?)?
         match output.status {
@@ -45,20 +49,27 @@ pub layer GitHub.Curl(program: Option<tahlil.Program>): GitHub needs { std.sys.E
 }
 
 priv fn run(command: std.sys.Command, input: str) -> std.sys.Output needs { std.sys.Process } fails { tahlil.Failure } {
-    try {
+    let (output, was_read) = try {
         let child = std.sys.spawn_stdin(command)?
-        try { child.write_all(input)? } catch {
+        let was_read = try {
+            child.write_all(input)?
+            true
+        } catch {
+            // curl has ended early, and says why.
+            std.sys.IoError { kind: .BrokenPipe, .. } => false
             e => {
                 child.abort()
                 fail e
             }
         }
-        child.close()?
+        (child.close()?, was_read)
     } catch {
         std.sys.IoError { kind, .. } => {
             fail tahlil.Failure { message: "cannot run curl: $kind", is_general: true }
         }
     }
+    if !was_read && output.status is .Code(0) { fail tahlil.Failure { message: "cannot run curl: it did not read its settings", is_general: true } }
+    output
 }
 
 /// The settings for one request. They go through a pipe, because other users can see the arguments of a program and
