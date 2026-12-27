@@ -96,6 +96,15 @@ test "a package that came along with another one has its version" {
     assert looked_at(two, known).0.contains("Maybe in:  tls at commit 80dccb9. ")
 }
 
+test "a package from elsewhere lends no version to one on GitHub" {
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "tls", "< 2.0.0", "2.0.0")}]")]
+    let others = "${dep("a", "https://github.com/o/r.git", "ref: \"refs/tags/v1.0.0\"")}${dep("tls", "https://github.com/O/r", "")}"
+    for url in ["o/r", "https://gitlab.com/o/r"] {
+        let (report, status, _) = looked_at("Lock { deps: [$others${dep("x", url, "ref: \"refs/tags/v9.0.0\"")}] }", known)
+        assert status == 3 && report.contains("Found in:  tls@1.0.0\n")
+    }
+}
+
 test "a package with a tag of its own does not take the version of another one" {
     let url = "https://github.com/o/r"
     let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]

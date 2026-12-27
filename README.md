@@ -129,14 +129,13 @@ is accepted there as well. The report always names all packages that it holds fo
 $ tahlil permissions
 http 0.0.22
     Clock, Fs, Net, Process, Random, Scheduler
-csv 0.0.22
-    nothing on its own
+Nothing on their own: csv
 ```
 
 The words are those of `caps` in Blood. `C code` stands for `allow_ffi`: such a package can do everything, whatever else
-is listed. Every package can also use what your code hands to it, such as an open file. The packages of your own project
-are not in the list, but tahlil names those that have no `caps`, because they may do everything. tahlil shows
-what the lock file says. Whether your project approves it is checked by Blood when it builds.
+is listed, so it comes first. Every package can also use what your code hands to it, such as an open file. The packages
+of your own project are not in the list, but tahlil names those that have no `caps`, because they may do everything.
+tahlil shows what the lock file says. Whether your project approves it is checked by Blood when it builds.
 
 With an older lock file, tahlil prints only what is new, as Markdown for a pull request:
 
