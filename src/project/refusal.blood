@@ -1,7 +1,10 @@
 namespace tahlil.project
 
+/// Blood has no such limit, but no real workspace comes close to it.
+priv const MAX_MEMBERS: u64 = 10_000
+
 /// More bytes to compare than this only happen in files that want to waste time.
-priv const MAX_COMPARED: u64 = 5_000_000
+priv const MAX_COMPARED: u64 = 50_000_000
 
 priv const CAPS: [str; 10] = ["Fs", "Net", "Process", "Env", "Stdio", "Tty", "Clock", "Random", "Db", "Scheduler"]
 
@@ -12,11 +15,10 @@ priv const TAKEN_NAMES: [str; 3] = ["main", "environ", "memory"]
 /// correct one may leave a package out.
 pub fn refusal(workspace: tahlil.data.Record) -> str {
     try {
-        for f in workspace.fields {
-            if !is_one_of(["members", "default", "grants", "toolchain"], f.name) { return "a Workspace has no field `${f.name}`" }
-        }
+        workspace.expect("Workspace", ["members", "default", "grants", "toolchain"])?
         if workspace.field("members") is .None { return "a Workspace needs `members`" }
         let members = workspace.texts("members")?
+        if members.len() > MAX_MEMBERS { return "too many `members`" }
         let named = workspace.texts("default")?
         if size(members) * named.len() + size(named) * members.len() > MAX_COMPARED { return "too many `members` and `default` folders" }
         for name in named { if name == "" || !is_named(members, name) { return "`$name` in `default` is not a member" } }
@@ -35,27 +37,17 @@ priv fn size(texts: Vec<str>) -> u64 {
 
 priv fn grants_refusal(workspace: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
     let approved = Set.new<str>()
-    match workspace.field("grants") {
-        .None => {}
-        .Some(.List(grants)) => {
-            for grant in grants {
-                let .Record(record) = grant else { return "`grants` holds something else than a Grant" }
-                let why = grant_refusal(record)?
-                if why != "" { return why }
-                let via = record.texts("via")?
-                if !approved.insert_str_view(via[via.len() - 1]) { return "`grants` names `${via[via.len() - 1]}` twice" }
-            }
-        }
-        .Some(_) => return "the field `grants` is not a list"
+    for grant in workspace.records("grants")? {
+        let why = grant_refusal(grant)?
+        if why != "" { return why }
+        let via = grant.texts("via")?
+        if !approved.insert_str_view(via[via.len() - 1]) { return "`grants` names `${via[via.len() - 1]}` twice" }
     }
     ""
 }
 
 priv fn grant_refusal(grant: tahlil.data.Record) -> str fails { tahlil.data.Unexpected } {
-    if grant.tag != "Grant" { return "`grants` holds something else than a Grant" }
-    for f in grant.fields {
-        if !is_one_of(["via", "caps", "allow_ffi", "allow_callbacks"], f.name) { return "a Grant has no field `${f.name}`" }
-    }
+    grant.expect("Grant", ["via", "caps", "allow_ffi", "allow_callbacks"])?
     let via = grant.texts("via")?
     let names = Set.new<str>()
     for name in via { if name == "" || !names.insert_str_view(name) { return "`via` has to name each package once" } }

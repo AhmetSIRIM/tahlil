@@ -27,7 +27,7 @@ priv fn fetched(answers: Vec<(str, str)>) -> str {
 test "all pages are read, also behind a redirect" {
     assert fetched([
         (FIRST, "HTTP/2 301 \r\nLocation: https://api.github.com/repositories/7/security-advisories\r\n\r\n{}"),
-        ("https://api.github.com/repositories/7/security-advisories", "HTTP/2 200 \r\nLink: <https://api.github.com/x?before=1>; rel=\"prev\", <https://api.github.com/x?after=2>; rel=\"next\"\r\n\r\n${page("1111")}"),
+        ("https://api.github.com/repositories/7/security-advisories", "HTTP/2 200 \r\nLink: <https://api.github.com/x?before=1>; rel=\"prev\", <https://api.github.com/x?after=2>; rel=\"next\", <https://api.github.com/x?after=9>; rel=\"last\"\r\n\r\n${page("1111")}"),
         ("https://api.github.com/x?after=2", "HTTP/2 200 \r\nlink: <https://api.github.com/x?before=1>; rel=\"prev\"\r\n\r\n${page("2222")}"),
     ]) == "GHSA-aaaa-aaaa-1111 GHSA-aaaa-aaaa-2222"
 }
@@ -56,11 +56,25 @@ test "no answer of GitHub other than a list counts as clean" {
     assert fetched([(FIRST, "HTTP/2 404 \r\n\r\n{}")]) == "there is no repository a/b on GitHub, or it is private"
     assert fetched([(FIRST, "HTTP/2 401 \r\n\r\n{}")]) == "GitHub does not accept the token in GH_TOKEN or GITHUB_TOKEN"
     for head in ["429 ", "403 \r\nX-RateLimit-Remaining: 0", "403 \r\nRetry-After: 60"] {
-        assert fetched([(FIRST, "HTTP/2 $head\r\n\r\n{}")]).starts_with("GitHub takes no more requests for now")
+        assert fetched([(FIRST, "HTTP/2 $head\r\n\r\n{}")]) == "GitHub takes no more requests for now. Try again later. Set GITHUB_TOKEN for a higher limit"
     }
     assert fetched([(FIRST, "HTTP/2 403 \r\nX-RateLimit-Remaining: 5\r\n\r\n{}")]) == "GitHub answers with status 403 for a/b"
     assert fetched([(FIRST, "HTTP/2 500 \r\n\r\n[]")]) == "GitHub answers with status 500 for a/b"
     assert fetched([(FIRST, "HTTP/2 200 \r\n\r\n{}")]) == "cannot read the advisories of a/b: it is not a list"
+}
+
+test "the message about the limit names its end and only the advice that helps" {
+    // 1798376926 is 2026-12-27 13:08:46 in UTC.
+    for (reset, said) in [("1798376926", "until 2026-12-27 13:09 UTC"), ("1798376880", "until 2026-12-27 13:08 UTC"), ("4102444799", "until 2100-01-01 00:00 UTC"),
+        ("0", "for now. Try again later"), ("4102444800", "for now. Try again later"), ("99999999999999999999999", "for now. Try again later"), ("-1", "for now. Try again later"), ("soon", "for now. Try again later")] {
+        let answer = parse_response("HTTP/2 403 \r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: $reset\r\n\r\n{}")?
+        assert refused("a/b", answer).message == "GitHub takes no more requests $said. Set GITHUB_TOKEN for a higher limit"
+        answer.has_token = true
+        assert refused("a/b", answer).message == "GitHub takes no more requests $said"
+    }
+    // The end of the hourly limit says nothing about a pause for other reasons.
+    let pause = parse_response("HTTP/2 403 \r\nretry-after: 60\r\nx-ratelimit-remaining: 9\r\nx-ratelimit-reset: 1798376926\r\n\r\n{}")?
+    assert refused("a/b", pause).message.starts_with("GitHub takes no more requests for now.")
 }
 
 test "interim answers are skipped and damaged ones refused" {
@@ -91,5 +105,19 @@ test "the token comes from the environment and cannot carry other settings" {
         assert token()? == "first"
         std.sys.Env.Test.set("GH_TOKEN", "a\"\nurl = \"https://example.com")
         assert (try token()).is_err()
+    }
+}
+
+test "only a missing tag or commit leaves a comparison open" {
+    let asked = "https://api.github.com/repos/a/b/compare/refs/tags/v1...c?per_page=1"
+    let cases: Vec<(str, str)> = [
+        ("200 \r\n\r\n{\"status\":\"identical\"}", "Same"), ("404 \r\n\r\n{}", "Other"), ("403 \r\nx-ratelimit-remaining: 0\r\n\r\n{}", "failed"),
+        ("403 \r\n\r\n{\"status\":\"identical\"}", "failed"), ("422 \r\n\r\n{\"status\":\"identical\"}", "failed"), ("200 \r\n\r\n{}", "failed"),
+    ]
+    for (answer, expected) in cases {
+        provide { GitHub.Stub([(asked.clone(), "HTTP/2 $answer")]) } {
+            let said = try { match relation("a/b", "v1", "c")? { .Same => "Same", .Later => "Later", .Other => "Other" } } catch { tahlil.Failure { .. } => "failed" }
+            assert said == expected
+        }
     }
 }

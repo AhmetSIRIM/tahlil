@@ -1,0 +1,555 @@
+namespace tahlil
+
+/// GitHub with a few repositories. For the address `requests` it says how often it was asked.
+layer Repositories(advisories: Vec<(str, str)>, tags: Vec<(str, str)>): tahlil.advisory.GitHub {
+    let requests: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    fn get(url: str) -> tahlil.advisory.Response fails { Failure } {
+        if url == "requests" { return tahlil.advisory.Response { status: requests.with(|n| { n.load(.Relaxed) }), headers: [], body: "" } }
+        let _ = requests.with(|n| { n.fetch_add(1, .Relaxed) })
+        for (repository, body) in advisories {
+            if body == "down" && url.contains("/$repository/") { fail Failure { message: "cannot reach GitHub", is_general: true } }
+            if url == "https://api.github.com/repos/$repository/security-advisories?per_page=100" {
+                return tahlil.advisory.Response { status: 200, headers: [], body: body.clone() }
+            }
+        }
+        for (name, status) in tags {
+            if url.contains("/compare/refs/tags/$name${if name.contains("...") { "" } else { "..." }}") { return tahlil.advisory.Response { status: 200, headers: [], body: "{\"status\":\"$status\"}" } }
+        }
+        tahlil.advisory.Response { status: 404, headers: [], body: "{}" }
+    }
+}
+
+priv fn advisory(id: str, package: str, range: str, fixed: str) -> str {
+    "{\"ghsa_id\":\"GHSA-aaaa-aaaa-$id\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":[{\"package\":{\"name\":\"$package\"},\"vulnerable_version_range\":\"$range\",\"patched_versions\":\"$fixed\"}]}"
+}
+
+priv fn dep(name: str, url: str, pin: str) -> str {
+    let commit = if pin.contains("commit:") || pin.contains("rev:") { "" } else { ", commit: \"$COMMIT\"" }
+    let version = if pin.contains("version:") { "" } else { ", version: \"0.1.0\"" }
+    "LockedDep { name: \"$name\", url: \"$url\"$version, hash: \"$HASH\"$commit, $pin }\n"
+}
+
+priv const HASH: str = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+
+priv const COMMIT: str = "80dccb9209ebe7b503c067dc830fcbd4aa2e74eb"
+
+priv fn looked_at(lock: str, advisories: Vec<(str, str)>, tags: Vec<(str, str)> = [], deps: str = "", kind: str = "test_deps") -> (str, u8, u64) {
+    provide { std.sys.MemFs, Repositories(advisories, tags) } {
+        let (report, status): (str, u8) = try {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.write_text("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\", $kind: [$deps] }")?
+            if lock != "none" { std.sys.write_text("/p/package.lock", lock)? }
+            run(["/p"])?
+        } catch {
+            Failure { message, status: code } => (message, code)
+            std.sys.IoError { path, .. } => ("io: $path", 99)
+        }
+        let requests = try { tahlil.advisory.GitHub.get("requests")?.status } catch { Failure { .. } => 99 }
+        (report, status, requests)
+    }
+}
+
+priv const NONE: (str, str) = ("anomalyco/blood", "[]")
+
+test "a package is compared by its tag, and each repository is asked once" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/O/r.git", "ref: \"refs/tags/v1.2.0\", path: \"a\"")}${dep("b", "https://github.com/o/R", "ref: \"refs/tags/v1.2.0\", path: \"b\", test_only: true")}${dep("c", "https://github.com/o/r/", "ref: \"refs/tags/2.0.0\", commit: \"$COMMIT\"")}] }"
+    let (report, status, requests) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")], [("2.0.0", "identical")])
+    // The third request makes sure that the tag of `c` is still its commit.
+    assert status == 3 && requests == 3
+    assert report.contains("  More info: https://github.com/o/r/security/advisories/GHSA-aaaa-aaaa-1111\n  Found in:  a@1.2.0, b@1.2.0 (only in tests)\n  Fixed in:  1.3.0\n")
+    assert report.contains("Checked Blood 0.0.25 and 3 packages.\n")
+}
+
+test "advisories about Blood itself are not about its packages" {
+    let lock = "Lock { deps: [${dep("http", "https://github.com/anomalyco/blood.git", "ref: \"refs/tags/v0.0.22\"")}] }"
+    let (report, status, requests) = looked_at(lock, [("anomalyco/blood", "[${advisory("1111", "Blood toolchain", "<= 0.0.22", "0.0.23")}]")])
+    assert status == 0 && requests == 1 && report.starts_with("No known vulnerabilities found.\n")
+    assert looked_at(lock, [("anomalyco/blood", "[${advisory("1111", " blood Toolchain", "<= 0.0.22", "0.0.23")}]")]).1 == 0
+    assert looked_at(lock, [("anomalyco/blood", "[${advisory("1111", "Blood compiler", "<= 0.0.25", "0.0.26")}]")]).1 == 3
+    // A package of that name does not take the advisory away from Blood.
+    let named = "Lock { deps: [${dep("blood", "https://github.com/anomalyco/blood.git", "ref: \"refs/tags/v0.0.26\"")}] }"
+    assert looked_at(named, [("anomalyco/blood", "[${advisory("1111", "Blood", "<= 0.0.25", "0.0.26")}]")], [("v0.0.26", "identical")]).1 == 3
+    let (other, found, _) = looked_at(lock, [("anomalyco/blood", "[${advisory("1111", "http", "<= 0.0.22", "0.0.23")}]")])
+    assert found == 3 && other.contains("  Found in:  http@0.0.22\n")
+}
+
+/// A lock with `http` at a tag, and with `tls` as Blood writes it when only `http` needs it.
+priv fn http_and_tls(tag: str, pin: str) -> str {
+    let blood = "https://github.com/anomalyco/blood.git"
+    "Lock { deps: [${dep("http", blood, "ref: \"refs/tags/$tag\", path: \"pkg/http\"")}${dep("tls", blood, "path: \"pkg/tls\"$pin")}] }"
+}
+
+test "a package that came along with another one has its version" {
+    let blood = "https://github.com/anomalyco/blood.git"
+    let known: Vec<(str, str)> = [("anomalyco/blood", "[${advisory("1111", "tls", "<= 0.0.24", "0.0.25")}]")]
+    let (report, status, _) = looked_at(http_and_tls("v0.0.24", ""), known)
+    assert status == 3 && report.contains("  Found in:  tls@0.0.24\n")
+    // The tag has to be the commit before the version proves that nothing is wrong.
+    assert looked_at(http_and_tls("v0.0.25", ""), known, [("v0.0.25", "identical")]).0.contains("No known vulnerabilities found.\n")
+    assert looked_at(http_and_tls("v0.0.25", ""), known).0.contains("Maybe in:  tls@0.0.25. ")
+    assert looked_at(http_and_tls("v0.0.24", ", commit: \"0000000000000000000000000000000000000000\""), known).0.contains("Maybe in:  tls at commit 0000000. ")
+    assert looked_at(http_and_tls("main", ""), known).0.contains("Maybe in:  tls at commit 80dccb9. ")
+    // Another repository can have the same commit, but its tags are its own.
+    let copy = "Lock { deps: [${dep("http", "https://github.com/o/r", "ref: \"refs/tags/v0.0.24\"")}${dep("tls", blood, "")}] }"
+    assert looked_at(copy, [known[0].clone(), ("o/r", "[]")]).0.contains("Maybe in:  tls at commit 80dccb9. ")
+    let two = "Lock { deps: [${dep("a", blood, "ref: \"refs/tags/v0.0.26\"")}${dep("b", blood, "ref: \"refs/tags/v0.0.24\"")}${dep("c", blood, "ref: \"refs/tags/v0.0.26\"")}${dep("tls", blood, "")}] }"
+    assert looked_at(two, known).0.contains("Maybe in:  tls at commit 80dccb9. ")
+}
+
+test "a package with a tag of its own does not take the version of another one" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    let own = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("b", url, "ref: \"refs/tags/b-v0.5.0\"")}] }"
+    assert looked_at(own, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+    let branch = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("b", url, "ref: \"refs/heads/main\"")}] }"
+    assert looked_at(branch, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+    // With such a tag on the commit, nobody knows which one a third package goes by.
+    let third = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/v2.0.0\"")}${dep("c", url, "ref: \"refs/tags/c-v0.5.0\"")}${dep("b", url, "")}] }"
+    assert looked_at(third, known, [("v2.0.0", "identical")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+}
+
+test "a package without a version of its own tag is also compared by its manifest" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    // `v1.0.0` can be the tag of another package, so it does not show that `b` has the fix.
+    let tags: Vec<(str, str)> = [("v2.0.0", "identical"), ("v1.0.0", "ahead")]
+    for (first, pin) in [("v2.0.0", "ref: \"refs/tags/b-latest\""), ("v2.0.0", "ref: \"refs/heads/main\""), ("a-v2.0.0", "path: \"b\"")] {
+        for (version, open) in [("0.5.0", true), ("1.0.0", false), ("odd", true)] {
+            let lock = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/$first\"")}${dep("b", url, "$pin, version: \"$version\"")}] }"
+            let (report, status, _) = looked_at(lock, known, tags)
+            assert status == 0 && report.contains("do not rule out an affected version.\n") == open
+            assert report.contains("No known vulnerabilities found.\n") != open
+        }
+    }
+}
+
+test "a version inside a tag is compared as well" {
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    for (tag, open) in [("b-v0.5.0", true), ("b/v0.5.0", true), ("b@0.5.0", true), ("b_0.5.0", true), ("my-b-0.5.0-rc.1", true), ("b-v1.0.0", false), ("b/v1.2.0", false), ("nightly", false),
+        ("V0.5.0", true), ("b-V0.5.0", true), ("b0.5.0", true), ("b-version0.5.0", true), ("bü0.5.0", true), ("b2-v1.2.0", false), ("ui.app-1.2.0", false),
+        ("b-2.0.0-c-0.5.0", true), ("b-v2.0.0-v0.5.0", true), ("b-0.5.0-2.0.0", true), ("b-2.0.0+c-0.5.0", true), ("b-0.5-c-2.0.0", true),
+        ("b-v0.5", true), ("b-v0", true), ("b-v1-beta", true), ("b20.5.0", true), ("b2v1.2.0", false), ("V1.2.0", false), ("bv20.5.0", true), ("bü20.5.0", true), ("bÀ20.5.0", true), ("büv20.5.0", true), ("bü-1.2.0", false), ("b-v0.5.0.1", true), ("b-v0.05.0", true), ("b-v0.5.0_1", true), ("b-v0.5.0+build_5", true), ("b-v0.5.0-rc", true)] {
+        let lock = "Lock { deps: [${dep("b", "https://github.com/o/r", "ref: \"refs/tags/$tag\", path: \"b\"")}] }"
+        let (report, status, _) = looked_at(lock, known, [("v1.0.0", "ahead")])
+        assert status == 0 && report.contains("Maybe in:  b at commit 80dccb9. ") == open
+        assert report.contains("No known vulnerabilities found.\n") != open
+    }
+}
+
+test "a version inside the tag of the same commit counts for a package without a tag" {
+    let url = "https://github.com/o/r"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    for (one, two) in [("a-v0.5.0", "c-v0.6.0"), ("a-v1.0.0", "c-v1.2.0"), ("latest", "c-v0.5.0")] {
+        let lock = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/$one\"")}${dep("c", url, "ref: \"refs/tags/$two\"")}${dep("b", url, "")}] }"
+        assert looked_at(lock, known, [("v1.0.0", "ahead")]).0.contains("Maybe in:  b at commit 80dccb9. ")
+    }
+    for (tag, open) in [("a-v0.5.0", true), ("a-v1.0.0", false)] {
+        let lock = "Lock { deps: [${dep("a", url, "ref: \"refs/tags/$tag\"")}${dep("b", url, "")}] }"
+        let report = looked_at(lock, known, [("v1.0.0", "ahead")]).0
+        assert report.contains("Maybe in:  b at commit 80dccb9. ") == open
+    }
+}
+
+test "a tag and a manifest that disagree leave the advisory open" {
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "b", "< 1.0.0", "1.0.0")}]")]
+    for (tag, version, open) in [("b-v0.5.0", "1.0.0", true), ("b-v1.0.0", "0.5.0", true), ("b-v1.0.0", "1.0.0", false)] {
+        let lock = "Lock { deps: [${dep("b", "https://github.com/o/r", "ref: \"refs/tags/$tag\", version: \"$version\"")}] }"
+        let report = looked_at(lock, known, [("v1.0.0", "ahead")]).0
+        assert report.contains("b at commit 80dccb9. The tags of its commit and its own manifest do not rule out an affected version.\n") == open
+    }
+}
+
+test "every entry of an advisory counts" {
+    let entry = "{\"package\":{\"name\":\"\"},\"vulnerable_version_range\":\"RANGE\",\"patched_versions\":\"\"}"
+    let start = "{\"ghsa_id\":\"GHSA-aaaa-aaaa-1111\",\"state\":\"published\",\"severity\":\"high\",\"summary\":\"s\",\"vulnerabilities\":["
+    let lock = "Lock { deps: [${dep("A", "https://github.com/o/r", "ref: \"refs/tags/v2.0.0\"")}] }"
+    for (first, second) in [("< 1.0.0", ">= 2.0.0, < 2.1.0"), (">= 2.0.0, < 2.1.0", "some"), ("some", ">= 2.0.0, < 2.1.0")] {
+        let text = "$start${entry.replace("RANGE", first)},${entry.replace("RANGE", second)}]}"
+        let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[$text]")], [("v2.0.0", "identical")])
+        assert status == 3 && report.contains("Found in:  A@2.0.0\n")
+    }
+    let named = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "a", "< 3.0.0", "3.0.0")}]")])
+    assert named.1 == 3
+}
+
+test "a commit is only fixed if the fixed version is part of its history" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "commit: \"$COMMIT\"")}] }"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "x", "< 1.3.0", "1.3.0")}]")]
+    for status in ["ahead", "identical"] {
+        for tag in ["v1.3.0", "1.3.0"] {
+            let (report, code, _) = looked_at(lock, known, [(tag.clone(), status.clone())])
+            assert code == 0 && report.starts_with("No known vulnerabilities found.\n")
+        }
+    }
+    for (tag, status) in [("v1.3.0", "behind"), ("v1.3.0", "diverged"), ("v9.9.9", "ahead")] {
+        let (report, code, _) = looked_at(lock, known, [(tag.clone(), status.clone())])
+        assert code == 0
+        assert report.contains("  Maybe in:  a at commit 80dccb9. It is not pinned to a version, and GitHub does not show that it has the fix.\n")
+        assert report.contains("cannot tell about 1 advisory: 1 about a package that is not pinned to a version.\n")
+    }
+    let unnamed: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "x", ">= 1.0.0, < 1.3.0", "")}]")]
+    assert looked_at(lock, unnamed, [("v1.3.0", "ahead")]).0.starts_with("No known vulnerabilities found.\n")
+    assert looked_at(lock, unnamed, [("v1.3.0", "behind")]).0.contains("Maybe in:")
+    let (_, odd, _) = looked_at(lock, known, [("v1.3.0", "new word")])
+    assert odd == 1
+    // The advisory contradicts itself, so its fixed version proves nothing.
+    let (doubt, _, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "x", ">= 1.0.0", "1.3.0")}]")], [("v1.3.0", "ahead")])
+    assert doubt.contains("Maybe in:")
+}
+
+test "a branch or an odd tag is not taken for a version" {
+    for pin in ["ref: \"refs/heads/v2.0.0\"", "ref: \"refs/tags/v2.0\"", "ref: \"v2.0.0\"", "version: \"2.0.0\""] {
+        let entry = dep("a", "https://github.com/o/r", if pin.starts_with("version") { "rev: \"$COMMIT\"" } else { pin })
+        let (report, _, _) = looked_at("Lock { deps: [$entry] }", [NONE, ("o/r", "[${advisory("1111", "x", "< 1.3.0", "1.3.0")}]")])
+        assert report.contains("Maybe in:  a ")
+    }
+}
+
+test "packages that are not on GitHub are named" {
+    for url in ["https://gitlab.com/o/r", "", "https://github.com.example.com/o/r", "https://example.com/github.com/o/r", "git@gitlab.com:o/r.git", "/abs/path/lib", "file:///abs/path/lib"] {
+        let (report, status, requests) = looked_at("Lock { deps: [${dep("a", url, "ref: \"refs/tags/v1.0.0\"")}] }", [NONE])
+        assert status == 0 && requests == 1
+        assert report.contains("Checked Blood 0.0.25 and 0 of 1 package. Not on GitHub, so not checked: a.\n")
+    }
+}
+
+test "every way to write an address on GitHub is understood" {
+    for url in ["http://github.com/o/r", "https://www.GitHub.com/O/R.GIT", "https://me:x@github.com:443/o/r/", "ssh://git@github.com/o/r.git", "git@github.com:o/r.git", "github.com/o/r", "https://github.com./o/r", "https://a:b@c@github.com/o/r", "git+http://github.com/o/r", "github:o/r"] {
+
+        assert tahlil.project.github_repository(url)? == "o/r"
+    }
+    assert tahlil.project.github_repository("git@github.com:12345/r.git")? == "12345/r"
+    for url in ["https://github.com/o", "https://github.com/o/r/x", "https://github.com/../r", "https://github.com/o/r?x", "https://github.com", "https://github.com/o/%72", "https://github.com?o/r", "https://github.com#o/r"] {
+        let (message, status, requests) = looked_at("Lock { deps: [${dep("a", url, "")}] }", [NONE])
+        assert status == 1 && requests == 0 && message.contains("`a`: an address on GitHub does not name a repository")
+    }
+}
+
+test "an address that cannot be read is an error and is not printed" {
+    for url in ["https://github%2ecom/o/r", "https:///github.com/o/r", "//github.com/o/r", "https://me:SECRET@github.com/o"] {
+        let (message, status, _) = looked_at("Lock { deps: [${dep("a", url, "")}] }", [NONE])
+        assert status == 1 && message.contains("`a`: ") && !message.contains("SECRET")
+    }
+}
+
+test "a question about a tag without an answer does not hide other findings" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/anomalyco/blood", "ref: \"refs/tags/v2.0.0\"")}] }"
+    let both = "[${advisory("1111", "a", "< 1.3.0", "1.3.0")}, ${advisory("2222", "Blood toolchain", "<= 0.0.25", "0.0.26")}]"
+    let (report, status, _) = looked_at(lock, [("anomalyco/blood", both)], [("v2.0.0", "new word")])
+    assert status == 1 && report.contains("Found in:  Blood 0.0.25\n") && report.contains("This result is not complete:")
+}
+
+test "a name that Blood refuses is an error and is not printed" {
+    for name in ["a\u{1b}[2J", "a b", "a (only in tests)", "a\n", "a`", "\u{430}", ""] {
+        let (message, status, requests) = looked_at("Lock { deps: [${dep(name, "https://github.com/o/r", TAG)}] }", [NONE])
+        assert status == 1 && requests == 0 && message == "/p/package.lock: a package has no correct `name`"
+    }
+}
+
+test "a repository without an answer does not hide what others say" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/none", "")}${dep("b", "https://github.com/o/r", "ref: \"refs/tags/v1.0.0\"")}] }"
+    let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "b", "< 1.3.0", "1.3.0")}]")])
+    assert status == 1 && report.contains("Found in:  b@1.0.0")
+    assert report.contains("This result is not complete:\n  there is no repository o/none on GitHub, or it is private\n")
+}
+
+test "after a few repositories without an answer no more are asked" {
+    let deps = ""
+    let silent: Vec<(str, str)> = [NONE]
+    for i in 0..9 {
+        deps.push(dep("a$i", "https://github.com/o/r$i", ""))
+        silent.push(("o/r$i", "down"))
+    }
+    let (report, status, requests) = looked_at("Lock { deps: [$deps] }", silent)
+    assert status == 1 && requests == 4 && report.contains("tahlil did not ask the other repositories")
+}
+
+test "private repositories do not keep others from being asked" {
+    let deps = dep("b", "https://github.com/o/r", TAG)
+    for i in 0..5 { deps = "${dep("a$i", "https://github.com/o/none$i", "")}$deps" }
+    let (report, status, requests) = looked_at("Lock { deps: [$deps] }", [NONE, ("o/r", "[${advisory("1111", "b", "< 1.3.0", "1.3.0")}]")])
+    assert status == 1 && requests == 7 && report.contains("Found in:  b@1.0.0\n") && report.contains("there is no repository o/none4 on GitHub")
+}
+
+test "a tag that is no longer the locked commit proves nothing" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v2.0.0\", commit: \"$COMMIT\"")}] }"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "a", "< 1.3.0", "1.3.0")}]")]
+    let (same, _, requests) = looked_at(lock, known, [("v2.0.0", "identical")])
+    assert same.starts_with("No known vulnerabilities found.\n") && requests == 3
+    for status in ["ahead", "behind", "diverged"] {
+        let (report, code, _) = looked_at(lock, known, [("v2.0.0", status.clone())])
+        assert code == 0 && report.contains("Maybe in:  a@2.0.0. GitHub does not show that this version is the commit in package.lock.\n")
+    }
+}
+
+test "a package with another version than its tag is not clean" {
+    let entry = "LockedDep { name: \"a\", url: \"https://github.com/o/r\", version: \"1.2.0\", hash: \"$HASH\", ref: \"refs/tags/v3.0.0\", commit: \"$COMMIT\", path: \"libs/a\" }"
+    let (report, _, _) = looked_at("Lock { deps: [$entry] }", [NONE, ("o/r", "[${advisory("1111", "a", "< 1.5.0", "1.5.0")}]")], [("v3.0.0", "identical")])
+    assert report.contains("Maybe in:  a@3.0.0. The tags of its commit and its own manifest do not rule out an affected version.\n")
+}
+
+test "two packages with one tag but different commits are both looked up" {
+    let other = "commit: \"0000000000000000000000000000000000000000\""
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}${dep("b", "https://github.com/o/r", "$TAG, $other")}] }"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "", "< 0.3.0", "0.3.0")}]")]
+    let (report, _, _) = looked_at(lock, known, [("v1.0.0...$COMMIT", "identical"), ("v1.0.0...0", "ahead")])
+    assert report.contains("Maybe in:  b@1.0.0") && !report.contains("in:  a@")
+}
+
+test "questions beyond the limit stay open" {
+    let deps = ""
+    let tags: Vec<(str, str)> = []
+    for i in 0..60 {
+        deps.push(dep("a$i", "https://github.com/o/r", "ref: \"refs/tags/v2.0.$i\", path: \"a$i\""))
+        tags.push(("v2.0.$i", "identical"))
+    }
+    let (report, status, requests) = looked_at("Lock { deps: [$deps] }", [NONE, ("o/r", "[${advisory("1111", "", "< 1.0.0", "1.0.0")}]")], tags)
+    assert status == 0 && requests == 52 && report.contains("Maybe in:  a59@2.0.59") && !report.contains("in:  a49@")
+}
+
+test "too many comparisons are an error" {
+    let deps = ""
+    for i in 0..600 { deps.push(dep("a$i", "https://github.com/o/r", TAG)) }
+    let entries = "{\"package\":{\"name\":\"x\"},\"vulnerable_version_range\":\"< 1.0.0\",\"patched_versions\":\"\"},".repeat(400)
+    let (message, status, _) = looked_at("Lock { deps: [$deps] }", [NONE, ("o/r", "[${advisory("1111", "", "< 1.0.0", "").replace("\"vulnerabilities\":[", "\"vulnerabilities\":[$entries")}]")])
+    assert status == 1 && message.contains("name too many versions")
+    assert looked_at("Lock { deps: [${dep("a".repeat(2000), "https://github.com/o/r", TAG)}] }", [NONE, ("o/r", "[]")]).1 == 1
+}
+
+test "the name for Blood itself means nothing in other repositories" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}] }"
+    assert looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "Blood toolchain", "< 1.3.0", "1.3.0")}]")]).1 == 3
+    let (report, status, _) = looked_at(lock, [("anomalyco/blood", "[${advisory("1111", "zlib", "< 1.3.0", "1.3.0")}]"), ("o/r", "[]")])
+    assert status == 0 && report.contains("Maybe in:  Blood 0.0.25. The advisory names something else in the same repository.")
+}
+
+test "a package at the top of a shared repository is only hit by its own name" {
+    let lock = "Lock { deps: [${dep("ui", "https://github.com/o/r", TAG)}${dep("ui.app", "https://github.com/o/r", "$TAG, path: \"app\"")}] }"
+    let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "ui-cli", "< 1.3.0", "1.3.0")}]")])
+    assert status == 0 && report.contains("Maybe in:  ui@1.0.0") && report.contains("Maybe in:  ui.app@1.0.0")
+}
+
+test "a failure in a report cannot steer the terminal" {
+    let outcome = Outcome { failures: ["a\u{1b}[2J"] }
+    assert !write_report(Scope { blood_version: "0.0.25", packages: .Some(1) }, outcome).contains("\u{1b}")
+}
+
+test "a doubt about the own version of a package is said" {
+    let entry = "LockedDep { name: \"a\", url: \"https://github.com/o/r\", version: \"4.4.0\", hash: \"$HASH\", ref: \"refs/tags/v5.0.0\", commit: \"$COMMIT\" }"
+    let (report, _, _) = looked_at("Lock { deps: [$entry] }", [NONE, ("o/r", "[${advisory("1111", "a", "< 4.4.6, < 4.3.14", "4.4.6")}]")], [("v5.0.0", "identical")])
+    assert report.contains("Maybe in:  a@5.0.0.")
+    let odd = "Lock { deps: [${entry.replace("4.4.0", "1.2")}] }"
+    assert looked_at(odd, [NONE, ("o/r", "[${advisory("1111", "a", "< 1.5.0", "1.5.0")}]")], [("v5.0.0", "identical")]).0.contains("Maybe in:  a@5.0.0.")
+}
+
+test "a fixed version in front of the range proves nothing" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "")}] }"
+    for (range, fixed) in [(">= 2.0.0, < 2.1.0", "1.9.0"), ("= 1.5.0", "1.4.0")] {
+        assert looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "a", range, fixed)}]")], [("v$fixed", "ahead")]).0.contains("Maybe in:")
+    }
+}
+
+test "an advisory that is published and withdrawn at once stays open" {
+    let text = advisory("1111", "", "< 1.3.0", "1.3.0").replace("\"state\":", "\"withdrawn_at\":\"0000-00-00T00:00:00Z\",\"state\":")
+    for (tag, open) in [("v1.2.0", true), ("v1.3.0", false)] {
+        let pin = dep("a", "https://github.com/o/r", "ref: \"refs/tags/$tag\"")
+        let (report, status, _) = looked_at("Lock { deps: [$pin] }", [NONE, ("o/r", "[$text]")], [(tag.clone(), "identical")])
+        assert status == 0 && report.contains("cannot tell about 1 advisory: 1 both published and withdrawn.\n") == open
+        assert report.contains("Maybe in:  a@${tag[1..]}. GitHub says that the advisory is published and also that it was withdrawn.\n") == open
+    }
+    let unclear = looked_at("Lock { deps: [${dep("a", "https://github.com/o/r", "")}] }", [NONE, ("o/r", "[$text]")]).0
+    assert unclear.contains("1 both published and withdrawn.\n")
+}
+
+test "the summary names every kind of doubt" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v2.0.0\"")}${dep("b", "https://github.com/o/r", "commit: \"0000000000000000000000000000000000000000\"")}] }"
+    let (report, _, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")])
+    assert report.contains("cannot tell about 1 advisory: 1 about a package that is not pinned to a version, 1 about a package whose version is not sure.\n")
+}
+
+test "an advisory about another package of the repository is not held against this one" {
+    let pin = "ref: \"refs/tags/v1.0.0\", path: \"x\""
+    let both = "Lock { deps: [${dep("a", "https://github.com/o/r", pin)}${dep("b", "https://github.com/o/r", pin)}] }"
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[${advisory("1111", "B", "< 1.3.0", "1.3.0")}]")]
+    assert looked_at(both, known).0.contains("  Found in:  b@1.0.0\n")
+    let (report, status, _) = looked_at("Lock { deps: [${dep("a", "https://github.com/o/r", pin)}] }", known)
+    assert status == 0 && report.contains("Maybe in:  a@1.0.0. The advisory names something else in the same repository.\n")
+}
+
+test "a damaged lock is an error" {
+    for lock in ["", "Package {}", "Lock { deps: 1 }", "Lock { deps: [1] }", "Lock { deps: [Dep {}] }", "Lock { deps: [LockedDep {}] }", "Lock { deps: [LockedDep { name: \"a\", url: 1 }] }", "Lock { deps: [",
+        "Lock { schema_version: 2, deps: [] }", "Lock { packages: [] }", "Lock { deps: [${dep("a", "", "")}, ${dep("a", "", "")}] }", "Lock { deps: [${dep("a", "", "test_only: maybe")}] }",
+        "Lock { deps: [${dep("a", "", "grants: []")}] }", "Lock { deps: [${dep("a", "", "commit: \"abc\", rev: \"$COMMIT\"")}] }", "Lock { deps: [${dep("a", "", "commit: \"\"")}] }",
+        "Lock { deps: [${dep("a", "", "deps: [\"b\"]")}] }", "Lock { deps: [${dep("a", "", "commit: \"$COMMIT\", rev: \"0000000000000000000000000000000000000000\"")}] }",
+        "Lock { deps: [${dep("a", "", "commit: \"${COMMIT.replace("8", "g")}\"")}] }", "Lock { deps: [${dep("a", "", "").replace("name: \"a\"", "name: \"${"a".repeat(201)}\"")}] }",
+        "Lock { deps: [${dep("a", "", "").replace("blake3:", "sha256:")}] }", "Lock { deps: [${dep("a", "", "").replace("blake3:0", "blake3:")}] }",
+    ] {
+        let (_, status, requests) = looked_at(lock, [NONE])
+        assert status == 1 && requests == 0
+    }
+}
+
+test "every name that Blood allows is accepted" {
+    let longest = "a".repeat(128)
+    for name in [longest, "ui.app", "_a-b", "A.b_c-9"] {
+        assert looked_at("Lock { deps: [${dep(name, "", "")}] }", [NONE]).1 == 0
+    }
+}
+
+test "a long or strange name of a needed package is not printed" {
+    for name in ["x".repeat(201), "a\\nb", ""] {
+        let (message, status, _) = looked_at("Lock { deps: [${dep("a", "", "deps: [\"$name\"]")}] }", [NONE])
+        assert status == 1 && message == "/p/package.lock: `a` needs a package without a correct name"
+    }
+}
+
+test "a tag without a commit proves nothing" {
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "ref: \"refs/tags/v1.3.0\", rev: \"v1.3.0\"")}] }"
+    let (report, status, _) = looked_at(lock, [NONE, ("o/r", "[${advisory("1111", "", "< 1.3.0", "1.3.0")}]")], [("v1.3.0", "identical")])
+    assert status == 0 && report.contains("Maybe in:  a@1.3.0. ")
+}
+
+test "advisories that do not count are added up" {
+    let draft = advisory("1111", "", "< 1.3.0", "1.3.0").replace("published", "closed")
+    let lock = "Lock { deps: [${dep("a", "https://github.com/o/r", "")}] }"
+    assert looked_at(lock, [("anomalyco/blood", "[$draft, $draft]"), ("o/r", "[$draft]")]).0.contains("Not counted: 3 advisories that are")
+}
+
+test "a package for tests may not serve the project itself" {
+    let url = "https://github.com/o/r"
+    for (first, expected) in [("", 1u8), ("test_only: true, ", 0u8)] {
+        let lock = "Lock { deps: [${dep("a", url, "${first}deps: [\"b\"]")}${dep("b", url, "test_only: true")}] }"
+        assert looked_at(lock, [NONE, ("o/r", "[]")]).1 == expected
+    }
+}
+
+test "a project that needs packages has to have a lock" {
+    for source in [".Blood", "DepSource.Blood", "DepSource.Git { url: \"u\" }", ".Git { url: \"u\", tag: \"v1\" }"] {
+        let (message, status, _) = looked_at("none", [NONE], [], "Dep { name: \"a\", source: $source }")
+        assert status == 1 && message.starts_with("/p/package.lock is missing")
+    }
+    let (report, status, _) = looked_at("none", [NONE], [], "Dep { name: \"p\", source: .Path { path: \".\" } }, Dep { name: \"p\" }")
+    assert status == 0 && report.contains("There is no package.lock, so no packages were checked.")
+}
+
+/// The status for a manifest that asks for `source`, with a lock that has `pin` for the same package.
+priv fn status_for(source: str, pin: str, url: str = "https://github.com/o/r") -> u8 {
+    let known: Vec<(str, str)> = [NONE, ("o/r", "[]")]
+    let (message, status, requests) = looked_at("Lock { deps: [${dep("a", url, pin)}] }", known, [], "Dep { name: \"a\", $source }")
+    if status == 1 && (requests != 0 || !message.starts_with("/p/package.lock is out of date: `a`")) { return 99 }
+    status
+}
+
+priv const TAG: str = "ref: \"refs/tags/v1.0.0\""
+
+test "the standard library is not a package of its own" {
+    let cases: Vec<(str, u8)> = [("name: \"std\"", 0), ("name: \"std\", source: .Workspace", 0), ("name: \"core\"", 1), ("name: \"std\", source: .Path { path: \"x\" }", 1)]
+    for (dep, status) in cases {
+        assert looked_at("none", [NONE], [], "Dep { $dep }").1 == status
+    }
+}
+
+test "a lock that does not fit the manifest is an error" {
+    let git = "url: \"https://github.com/o/r\""
+    let wrong: Vec<str> = []
+    for (source, pin) in [
+        ("source: .Git { $git, tag: \"v1.0.0\" }", TAG), ("source: DepSource.Git { $git, tag: \"v1.0.0\" }", TAG), ("source: .Git { $git }", TAG),
+        ("source: .Git { $git, rev: \"$COMMIT\" }", ""), ("source: .Git { $git, rev: \"main\" }", "rev: \"main\""),
+        ("source: .Git { $git, branch: \"main\" }", "ref: \"refs/heads/main\""), ("source: .Git { $git, path: \"x\" }", "path: \"x\""),
+        ("source: .Git { $git, version: \"1.2.0\" }", "version: \"1.10.0\""), ("source: .Git { $git, version: \"0.1.0\", hash: \"$HASH\" }", ""), ("source: .Git { $git, version: \"0.1.1\" }", "version: \"0.1.2\""),
+        ("source: .Git { url: \"github:o/r\", tag: \"v1.0.0\" }", TAG), ("source: .Git { url: \"github:o/r@v1.0.0\" }", TAG), ("source: .Git { url: \"github:O/r@$COMMIT\" }", ""),
+    ] { if status_for(source, pin) != 0 { wrong.push("refused: $source") } }
+    for (source, pin) in [
+        ("source: .Git { $git, tag: \"v1.0.1\" }", TAG), ("source: .Git { url: \"https://github.com/o/new\", tag: \"v1.0.0\" }", TAG),
+        ("source: .Git { $git, rev: \"$COMMIT\" }", TAG), ("source: .Git { $git, rev: \"0000000000000000000000000000000000000000\" }", ""),
+        ("source: .Git { $git, rev: \"v1.0.0\" }", ""), ("source: .Git { $git, branch: \"main\" }", TAG), ("source: DepSource.Git { $git, branch: \"main\" }", ""),
+        ("source: .Git { $git, path: \"x\" }", "path: \"y\""), ("source: .Git { $git, path: \"x\" }", ""), ("source: .Path { path: \".\" }", TAG), ("source: .Path { path: \".\" }", "path: \"x\""),
+        ("source: .Git { $git, tag: \"v1.0.0\" }", "ref: \"refs/tags/v1.0.0\", commit: \"$COMMIT\", rev: \"v1.0.0\""), ("source: .Git { $git, hash: \"${HASH.replace("0", "1")}\" }", ""),
+        ("source: .Git { $git, version: \"1.5.0\" }", "version: \"1.2.0\""), ("source: .Git { $git, version: \"1.5.0\" }", "version: \"2.0.0\""), ("source: .Git { $git, version: \"1.5.0\" }", "version: \"\""),
+        ("source: .Git { $git, version: \"0.1.0\" }", "version: \"0.2.0\""), ("source: .Git { $git, version: \"0.0.1\" }", "version: \"0.0.2\""),
+        ("source: .Git { url: \"github:o/r@v1.0.1\" }", TAG), ("source: .Git { url: \"github:o/x@v1.0.0\" }", TAG), ("source: .Blood", "path: \"pkg/a\", ref: \"refs/tags/v0.0.25\""),
+    ] { if status_for(source, pin) != 1 { wrong.push("accepted: $source") } }
+    assert wrong == []
+    let blood = "https://github.com/anomalyco/blood.git"
+    for word in [".Blood", "DepSource.Blood"] {
+        assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.25\"", blood) == 0
+        assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.24\"", blood) == 1
+        assert status_for("source: $word", "ref: \"refs/tags/v0.0.25\"", blood) == 1
+        assert status_for("source: $word", "path: \"pkg/a\", ref: \"refs/tags/v0.0.25\", rev: \"v0.0.25\"", blood) == 1
+    }
+    assert looked_at("Lock { deps: [${dep("a", "", "")}] }", [NONE], [], "Dep { name: \"b\", source: .Blood }").1 == 1
+    let needed = "Dep { name: \"a\", source: .Git { $git } }"
+    for (kind, expected) in [("deps", 1u8), ("test_deps", 0u8)] {
+        assert looked_at("Lock { deps: [${dep("a", "https://github.com/o/r", "test_only: true")}] }", [NONE, ("o/r", "[]")], [], needed, kind).1 == expected
+    }
+    for damaged in ["1", "Dep { name: \"a\", source: .Git { $git, tag: \"v1\", rev: \"v1\" } }", "Dep { name: \"a\", source: .Git { url: \"github:o/r@v1\", branch: \"b\" } }", "Dep { name: \"x\" }", "Dep { name: \"x\", source: .Path { path: \"../x\" } }", "Dep { name: \"a\", source: .Path { path: \"\" } }", "Dep { name: \"a\", source: .New }", "Dep { name: \"a\", source: 1 }", "Dep { source: .Blood }", "Dep { name: \"a\", from: .Blood }", "Other { name: \"a\" }"] {
+        assert looked_at("Lock { deps: [] }", [NONE], [], damaged).1 == 1
+    }
+}
+
+test "a folder outside the project is not one of its packages" {
+    provide { std.sys.MemFs, Repositories([NONE], []) } {
+        put_all([("/x/package.blood", "Package { name: \"x\" }"), ("/p/package.blood", "Package { name: \"p\", toolchain: \"0.0.25\", deps: [Dep { name: \"x\", source: .Path { path: \"../x\" } }] }")])?
+        assert (try run(["/p"])) is .Err(Failure { status: 1, .. })
+    }
+}
+
+test "the members of a workspace need a lock as well" {
+    let needs = "Package { name: \"a\", deps: [Dep { name: \"x\", source: .Blood }] }"
+    for (members, folder) in [("pkg/*", "pkg/a"), ("**", "a/b/c"), ("**", "a"), (".", ""), ("one/two", "one/two")] {
+        provide { std.sys.MemFs, Repositories([NONE], []) } {
+            put_all([("/w/workspace.blood", "Workspace { members: [\"$members\"], toolchain: \"0.0.25\" }"), ("/w/.other/package.blood", needs.clone()), ("/w/$folder/package.blood", "Package { name: \"a\" }")])?
+            assert run(["/w"])?.1 == 0
+            put_all([("/w/$folder/package.blood", needs.clone())])?
+            let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+            assert message.starts_with("/w/package.lock is missing")
+        }
+    }
+}
+
+test "a member that is not there is an error" {
+    for (member, expected) in [("a", 0u8), ("gone/*", 0u8), ("gone", 1u8), ("empty", 1u8), ("../a", 1u8), ("/w/a", 1u8)] {
+        provide { std.sys.MemFs, Repositories([NONE], []) } {
+            put_all([("/w/workspace.blood", "Workspace { members: [\"$member\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/a/package.blood", "Package { name: \"a\" }"), ("/w/empty/x", "")])?
+            let status = try { run(["/w"])?.1 } catch { Failure { status, .. } => status }
+            assert status == expected
+        }
+    }
+}
+
+test "the package beside a workspace is read as well" {
+    provide { std.sys.MemFs, Repositories([NONE], []) } {
+        put_all([("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.25\" }"), ("/w/a/package.blood", "Package { name: \"a\" }"), ("/w/package.blood", "Package { name: \"w\", deps: [Dep { name: \"x\", source: .Blood }] }")])?
+        let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert message.starts_with("/w/package.lock is missing")
+    }
+}
+
+test "a member behind a link is refused as in Blood" {
+    provide { std.sys.MemFs, Repositories([NONE], []) } {
+        put_all([("/w/workspace.blood", "Workspace { members: [\"pkg/*\"], toolchain: \"0.0.25\" }"), ("/w/pkg/a/package.blood", "Package { name: \"a\" }"), ("/x/file", "")])?
+        std.sys.Fs.symlink("/x", "/w/docs")?
+        std.sys.Fs.symlink("/x/file", "/w/pkg/file")?
+        assert run(["/w"])?.1 == 0
+        std.sys.Fs.symlink("/x", "/w/pkg/link")?
+        let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert message.starts_with("/w/pkg/link: this is a link")
+    }
+}
+
+test "a workspace cannot ask for an endless search" {
+    provide { std.sys.MemFs, Repositories([NONE], []) } {
+        let many = "\"a/*\", ".repeat(9_999)
+        put_all([("/w/workspace.blood", "Workspace { members: [$many\"**\"], toolchain: \"0.0.25\" }"), ("/w/b/c", "")])?
+        for i in 0..120 { std.sys.Fs.make_dir_all("/w/d$i")? }
+        let message = try { run(["/w"])?.0 } catch { Failure { message, .. } => message }
+        assert message == "/w/workspace.blood: too many folders"
+    }
+}
+
+priv fn put_all(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.write_text(path, text)?
+    }
+}

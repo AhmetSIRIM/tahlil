@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,9 +21,29 @@ var client = &http.Client{Timeout: time.Minute}
 // maxProject limits what an archive may unpack to.
 const maxProject = 200 << 20
 
+// advisoriesPerPage is the most that GitHub allows.
+const advisoriesPerPage = 100
+
+// dates remembers when the advisories of each repository were published.
+type dates map[string]map[string]time.Time
+
+func newDates() dates { return dates{} }
+
+// of gives the zero time for an advisory that GitHub does not list.
+func (d dates) of(repository, id string) (time.Time, error) {
+	if _, asked := d[repository]; !asked {
+		answer, err := publicationDates(repository)
+		if err != nil {
+			return time.Time{}, err
+		}
+		d[repository] = answer
+	}
+	return d[repository][id], nil
+}
+
 // publicationDates asks GitHub itself, so that a mistake of tahlil cannot excuse itself.
 func publicationDates(repository string) (map[string]time.Time, error) {
-	request, err := http.NewRequest("GET", "https://api.github.com/repos/"+repository+"/security-advisories?per_page=100", nil)
+	request, err := http.NewRequest("GET", "https://api.github.com/repos/"+repository+"/security-advisories?per_page="+strconv.Itoa(advisoriesPerPage), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -44,11 +65,14 @@ func publicationDates(repository string) (map[string]time.Time, error) {
 	if err := json.NewDecoder(response.Body).Decode(&advisories); err != nil {
 		return nil, err
 	}
-	dates := map[string]time.Time{}
-	for _, a := range advisories {
-		dates[a.ID] = a.Published
+	if len(advisories) == advisoriesPerPage {
+		return nil, fmt.Errorf("%s has more advisories than one page holds", repository)
 	}
-	return dates, nil
+	found := map[string]time.Time{}
+	for _, a := range advisories {
+		found[a.ID] = a.Published
+	}
+	return found, nil
 }
 
 var (

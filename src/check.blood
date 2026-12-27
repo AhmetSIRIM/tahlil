@@ -1,0 +1,310 @@
+namespace tahlil
+
+/// The name that Blood's advisories give to the compiler and its tools, in lower case. Blood's own packages live in the same
+/// repository, and an advisory with this name is not about them.
+const BLOOD_ITSELF: str = "blood toolchain"
+
+/// The version that Blood writes for a package that names none.
+priv const UNTOUCHED_VERSION: str = "0.1.0"
+
+/// A project and an advisory can both be made to cause endless work.
+priv const MAX_COMPARISONS: u64 = 200_000
+
+/// Further questions about commits stay open instead of using up the limit of GitHub.
+priv const MAX_COMMIT_QUESTIONS: u64 = 50
+
+/// When GitHub does not answer at all this many times, the other repositories are not asked.
+priv const MAX_FAILURES: u64 = 3
+
+/// Something with a version that advisories can be about: Blood, or a package.
+@derive(Eq, Show)
+pub struct Component {
+    /// As the report names it, such as `Blood 0.0.22` or `http@0.0.22`.
+    pub label: str
+    pub repository: str
+    pub version: Option<semver.Version>
+    /// The name of a package. Empty for Blood itself.
+    pub name: str = ""
+    pub tag: str = ""
+    pub commit: str = ""
+    /// The version in the package's own manifest, or empty if that says nothing.
+    pub own_version: str = ""
+    /// What a tag such as `http-v1.2.0` says about the version, see `version_in`.
+    pub tag_version: str = ""
+    /// Whether the package shares its repository with others.
+    pub is_part: bool = false
+}
+
+/// Why tahlil cannot say whether an advisory holds.
+@derive(Copy, Eq, Show)
+pub enum Doubt {
+    /// The advisory does not say clearly which versions it is about.
+    Range
+    /// The package has no version, and GitHub does not show that its commit has the fix.
+    Commit
+    /// The tag is not the commit in `package.lock`, so the version proves nothing.
+    Tag
+    /// One of the versions in the package's tag, commit and own manifest is or may be affected, but another is not.
+    OwnVersion
+    /// The advisory is about something in the repository that has another name.
+    Name
+    /// GitHub calls the advisory published and withdrawn at the same time.
+    Withdrawn
+}
+
+/// A component that an advisory is about, or may be about.
+@derive(Eq, Show)
+pub struct Place {
+    pub label: str
+    pub doubt: Option<Doubt>
+}
+
+@derive(Eq, Show)
+pub struct Finding {
+    pub repository: str
+    pub advisory: tahlil.advisory.Advisory
+    pub places: Vec<Place>
+    /// The versions with a fix, as the advisory names them. Empty if it names none.
+    pub fixed: str
+}
+
+/// Whether the advisory holds for at least one component without a doubt.
+pub fn Finding.is_sure(f: Finding) -> bool {
+    for place in f.places { if place.doubt is .None { return true } }
+    false
+}
+
+pub fn Finding.has_doubt(f: Finding, doubt: Doubt) -> bool {
+    for place in f.places { if place.doubt == .Some(doubt) { return true } }
+    false
+}
+
+/// The answer to a run.
+@derive(Eq, Show)
+pub struct Outcome {
+    /// Sorted by severity, the sure ones first.
+    pub findings: Vec<Finding> = []
+    pub left_out: u64 = 0
+    /// Why some repositories gave no answer. If there are any, the outcome is not complete.
+    pub failures: Vec<str> = []
+}
+
+/// Asks each repository once and compares its advisories with the components from it.
+pub fn check(components: Vec<Component>) -> Outcome needs { tahlil.advisory.GitHub } {
+    let out = Outcome {}
+    let done = Set.new<str>()
+    let failed: u64 = 0
+    for first in components {
+        if !done.insert_str_view(first.repository) { continue }
+        if failed == MAX_FAILURES {
+            out.failures.push("tahlil did not ask the other repositories")
+            break
+        }
+        let from: Vec<Component> = [c.clone() for c in components if c.repository == first.repository]
+        try { check_repository(first.repository, from, mut out)? } catch {
+            Failure { message, is_general, .. } => {
+                out.failures.push(message)
+                if is_general { failed += 1 }
+            }
+        }
+    }
+    out.findings.sort_by_key(|f| f.advisory.severity.rank() + if f.is_sure() { 0 } else { 10 })
+    out
+}
+
+priv fn check_repository(repository: str, components: Vec<Component>, mut out: Outcome) needs { tahlil.advisory.GitHub } fails { Failure } {
+    let listing = tahlil.advisory.fetch_advisories(repository)?
+    out.left_out += listing.left_out
+    let entries: u64 = 0
+    for advisory in listing.advisories { entries += std.num.max(advisory.affected.len(), 1) }
+    if entries * components.len() > MAX_COMPARISONS { fail Failure { message: "the advisories of $repository name too many versions" } }
+    let names = Set.new<str>()
+    for c in components { let _ = names.insert_str_view(std.text.ascii_lower_str(c.name)) }
+    let commits = Commits { repository: repository.clone(), answers: Map.new<str, tahlil.advisory.Relation>(), failure: "" }
+    for advisory in listing.advisories {
+        if compare(advisory, components, names, mut commits) is .Some(finding) { out.findings.push(finding.clone()) }
+    }
+    if commits.failure != "" { out.failures.push(commits.failure.clone()) }
+}
+
+priv fn compare(advisory: tahlil.advisory.Advisory, components: Vec<Component>, names: Set<str>, mut commits: Commits) -> Option<Finding>
+    needs { tahlil.advisory.GitHub } {
+    let places: Vec<Place> = []
+    let fixed: Vec<str> = []
+    let seen = Set.new<str>()
+    for component in components {
+        let inside = false
+        let doubt: Option<Doubt> = if advisory.affected.is_empty() { .Some(.Range) } else { .None }
+        for part in advisory.affected {
+            let target = aim(component, part, names)
+            if target is .Miss { continue }
+            let (applies, why) = judge(component, part, mut commits)
+            if !applies { continue }
+            if why is .Some { doubt = why } else if target is .Perhaps { doubt = .Some(.Name) } else { inside = true }
+            if part.fixed != "" && seen.insert_str_view(part.fixed) { fixed.push(part.fixed.clone()) }
+        }
+        if advisory.is_disputed && (inside || doubt is .Some) {
+            inside = false
+            doubt = .Some(.Withdrawn)
+        }
+        if inside { places.push(Place { label: component.label.clone(), doubt: .None }) }
+        else if doubt is .Some { places.push(Place { label: component.label.clone(), doubt }) }
+    }
+    if places.is_empty() { return .None }
+    .Some(Finding { repository: components[0].repository.clone(), advisory: advisory.clone(), places, fixed: std.text.join(fixed, ", ") })
+}
+
+/// Whether an entry of an advisory is about a component, going by the names.
+@derive(Copy)
+priv enum Aim { Hit, Miss, Perhaps }
+
+priv fn aim(component: Component, part: tahlil.advisory.Affected, names: Set<str>) -> Aim {
+    let named = std.text.ascii_lower_str(part.package.trim().clone())
+    let is_blood = component.name == ""
+    if component.repository == tahlil.project.BLOOD_REPOSITORY && named == BLOOD_ITSELF { return if is_blood { .Hit } else { .Miss } }
+    if is_blood && named.starts_with("blood") { return .Hit }
+    if named != "" && names.contains_str(named) { return if named == std.text.ascii_lower_str(component.name) { .Hit } else { .Miss } }
+    if named != "" && (is_blood || component.is_part) { .Perhaps } else { .Hit }
+}
+
+/// Whether an entry applies to a component, and the doubt about it.
+priv fn judge(component: Component, part: tahlil.advisory.Affected, mut commits: Commits) -> (bool, Option<Doubt>)
+    needs { tahlil.advisory.GitHub } {
+    let .Some(version) = component.version else {
+        if !commits.has_fix(component.commit, part) { return (true, .Some(.Commit)) }
+        // The tag of the fix can belong to another package of the repository.
+        return if may_be_in(part.range, component.own_version) || may_be_in(part.range, component.tag_version) { (true, .Some(.OwnVersion)) } else { (false, .None) }
+    }
+    match tahlil.advisory.match_range(part.range, version) {
+        .Inside => (true, .None)
+        .Unclear => (true, .Some(.Range))
+        .Outside => {
+            if may_be_in(part.range, component.own_version) { return (true, .Some(.OwnVersion)) }
+            if component.tag != "" && !(commits.ask(component.tag, component.commit) is .Same) { return (true, .Some(.Tag)) }
+            (false, .None)
+        }
+    }
+}
+
+/// Whether a range includes or may include a version, if there is one.
+priv fn may_be_in(range: str, version: str) -> bool {
+    if version == "" { return false }
+    let .Some(parsed) = tahlil.advisory.parse_version(version) else { return true }
+    !(tahlil.advisory.match_range(range, parsed) is .Outside)
+}
+
+/// What a tag that is no version itself says about the version: `1.2.0` for `http-v1.2.0`, and nothing for a tag
+/// without digits. All other tags, such as `http-1.2` or `a-1.2.0-b-2.0.0`, are returned as they are, because a
+/// guess could hide an advisory.
+priv fn version_in(tag: str) -> str {
+    let dot: u8 = '.'
+    let start = tag.len()
+    while start > 0 && (is_digit(tag, start - 1) || tag.byte(start - 1) == dot) { start -= 1 }
+    // `http20.5.0` can be `http` at 20.5.0 or `http2` at 0.5.0.
+    if start > 0 && start < tag.len() && is_letter(tag, start - 1) && !ends_in_v(tag[..start]) { return tag.clone() }
+    let has_digit = false
+    for i in 0..start {
+        if !is_digit(tag, i) { continue }
+        has_digit = true
+        // Two versions in one tag.
+        if i + 2 < start && tag.byte(i + 1) == dot && is_digit(tag, i + 2) { return tag.clone() }
+    }
+    if tahlil.advisory.parse_version(tag[start..].clone()) is .Some { return tag[start..].clone() }
+    for i in start..tag.len() { if is_digit(tag, i) { has_digit = true } }
+    if has_digit { tag.clone() } else { "" }
+}
+
+/// Whether a text ends in a `v` that is not the end of a word.
+priv fn ends_in_v(text: str) -> bool {
+    let at = text.len() - 1
+    (text.ends_with("v") || text.ends_with("V")) && (at == 0 || !is_letter(text, at - 1))
+}
+
+/// Every character outside of ASCII counts as a letter.
+priv fn is_letter(text: str, at: u64) -> bool { std.text.is_ascii_alpha(text.byte(at)) || text.byte(at) >= 0x80 }
+
+priv fn is_digit(text: str, at: u64) -> bool { std.text.is_ascii_digit(text.byte(at)) }
+
+/// What GitHub said about commits of one repository, so that no question is asked twice.
+priv struct Commits {
+    repository: str
+    answers: Map<str, tahlil.advisory.Relation>
+    /// Why the first question without an answer has none. After it, no more are asked.
+    failure: str
+}
+
+priv fn Commits.ask(mut c: Commits, tag: str, commit: str) -> tahlil.advisory.Relation needs { tahlil.advisory.GitHub } {
+    if commit == "" || c.failure != "" { return .Other }
+    let key = "$tag $commit"
+    if (try c.answers.get(key)) is .Ok(known) { return known }
+    if c.answers.len() >= MAX_COMMIT_QUESTIONS { return .Other }
+    let answer = try { tahlil.advisory.relation(c.repository, tag, commit)? } catch {
+        Failure { message, .. } => {
+            c.failure = message
+            return .Other
+        }
+    }
+    c.answers.insert(key, answer)
+    answer
+}
+
+/// Whether a commit surely has the fix, because the tag of the fixed version is part of its history. The other way
+/// round proves nothing: an older commit can lie before the mistake, or have the fix under another commit.
+priv fn Commits.has_fix(mut c: Commits, commit: str, part: tahlil.advisory.Affected) -> bool
+    needs { tahlil.advisory.GitHub } {
+    let fixed = part.fixed.trim().clone()
+    if fixed == "" { fixed = tahlil.advisory.end_of_range(part.range) }
+    let .Some(version) = tahlil.advisory.parse_version(fixed) else { return false }
+    if !tahlil.advisory.is_behind(part.range, version) { return false }
+    let plain = if fixed.starts_with("v") { fixed[1..].clone() } else { fixed }
+    !(c.ask("v$plain", commit) is .Other) || !(c.ask(plain, commit) is .Other)
+}
+
+/// The packages as components, and the names of those that tahlil cannot look up.
+pub fn components_of(packages: Vec<tahlil.project.Package>) -> (Vec<Component>, Vec<str>) {
+    let out: Vec<Component> = []
+    let elsewhere: Vec<str> = []
+    let once = Set.new<str>()
+    let shared = Set.new<str>()
+    for p in packages { if !once.insert_str_view(p.repository) { let _ = shared.insert_str_view(p.repository) } }
+    let tags = tags_of_commits(packages)
+    for p in packages {
+        if p.repository == "" { elsewhere.push(p.name.clone()); continue }
+        let tag = p.tag.clone()
+        let is_lent = false
+        if p.ref == "" && (try tags.get("${p.repository} ${p.commit}")) is .Ok(known) { tag = known.clone(); is_lent = true }
+        let version = tahlil.advisory.parse_version(tag)
+        // An empty tag from another package stands for several different ones.
+        let tag_version = if is_lent && tag == "" { "several" } else { version_in(tag) }
+        let place = if version is .Some { "${p.name}@${if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }}" }
+            else if p.commit != "" { "${p.name} at commit ${p.commit[..7]}" }
+            else { "${p.name} without a version" }
+        let has_own = p.repository != tahlil.project.BLOOD_REPOSITORY && p.version != "" && p.version != UNTOUCHED_VERSION
+        out.push(Component {
+            label: if p.test_only { "$place (only in tests)" } else { place },
+            repository: p.repository.clone(),
+            tag: if version is .Some { tag } else { "" },
+            version,
+            name: p.name.clone(),
+            commit: p.commit.clone(),
+            own_version: if has_own { p.version.clone() } else { "" },
+            tag_version,
+            is_part: p.path != "" || shared.contains_str(p.repository),
+        })
+    }
+    (out, elsewhere)
+}
+
+/// The tags in a lock by repository and commit. A package that only came along with another one of its
+/// repository has the same commit, but Blood writes the tag only for the first. A commit with
+/// two tags is left out, because a tag can belong to one package only.
+priv fn tags_of_commits(packages: Vec<tahlil.project.Package>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for p in packages {
+        if p.commit == "" || p.tag == "" { continue }
+        let key = "${p.repository} ${p.commit}"
+        let same = if (try out.get(key)) is .Ok(known) { known == p.tag } else { true }
+        out.insert(key, if same { p.tag.clone() } else { "" })
+    }
+    out
+}

@@ -5,7 +5,7 @@
       "repository": "anomalyco/blood-watch",
       "commit": "405932fd8ca80c6b254bff035e17442fb6856058",
       "status": 3,
-      "says": "Blood 0.0.22 has ",
+      "says": "Checked Blood 0.0.22 and ",
       "vulnerabilities": [
         "GHSA-6hgx-547f-566m",
         "GHSA-6hmg-c4g4-8mvr",
@@ -21,7 +21,7 @@
       "commit": "405932fd8ca80c6b254bff035e17442fb6856058",
       "folder": "core",
       "status": 3,
-      "says": "Blood 0.0.22 has ",
+      "says": "Checked Blood 0.0.22 and ",
       "vulnerabilities": [
         "GHSA-6hgx-547f-566m",
         "GHSA-6hmg-c4g4-8mvr",
@@ -35,15 +35,15 @@
     {
       "repository": "infinitytmbots/mongo.blood",
       "commit": "b5086f7cb907c9a9e34837adf3d44715cc49b81c",
-      "status": 0,
-      "says": "No known vulnerabilities found in Blood 0.0.23.",
+      "status": 1,
+      "says": "package.lock is out of date: `bson`",
       "vulnerabilities": []
     },
     {
       "repository": "AhmetSIRIM/suture",
       "commit": "45798625e305a8330304671fa1d1c7cdc99aba1c",
       "status": 0,
-      "says": "No known vulnerabilities found in Blood 0.0.25.",
+      "says": "Checked Blood 0.0.25",
       "vulnerabilities": []
     },
     {
@@ -51,6 +51,35 @@
       "commit": "148b86ce2f21cf4f38402358762f7bb8d625d682",
       "status": 1,
       "says": "does not say which Blood version it uses",
+      "vulnerabilities": []
+    },
+    {
+      "folder": "testdata/packages/vulnerable",
+      "status": 3,
+      "says": "csrf@1.7.1\n",
+      "vulnerabilities": [
+        "GHSA-rq77-p4h8-4crw"
+      ]
+    },
+    {
+      "folder": "testdata/packages/fixed",
+      "status": 0,
+      "says": "Checked Blood 0.0.25 and 1 package.",
+      "vulnerabilities": []
+    },
+    {
+      "folder": "testdata/packages/commit-before-fix",
+      "status": 0,
+      "says": "Maybe in:  csrf at commit b69cbb3.",
+      "vulnerabilities": [],
+      "unclear": [
+        "GHSA-rq77-p4h8-4crw"
+      ]
+    },
+    {
+      "folder": "testdata/packages/commit-after-fix",
+      "status": 0,
+      "says": "Checked Blood 0.0.25 and 1 package.",
       "vulnerabilities": []
     }
   ]

@@ -48,8 +48,16 @@ test "a dash between two versions is not a pre-release" {
         assert matched(range, version) is .Unclear
     }
     assert matched("<= 1.0.0-rc.10", "1.0.0-rc.2") is .Inside && matched("<= 1.0.0-rc2", "1.0.0-rc2") is .Inside
+    assert matched(">= 1.0.0-alpha.1, < 1.0.0", "1.0.0") is .Outside && matched("${"< 1.0.0, ".repeat(1000)}< 1.0.0", "1.0.0") is .Unclear
+    // The pre-releases may have the vulnerability as well.
+    assert matched(">= 1.0.0, < 1.2.0", "1.0.0-rc.1") is .Unclear && matched(">= 1.0.0, < 1.2.0", "0.9.9-rc.1") is .Outside
     for suffix in ["alpha", "beta.2", "rc1", "pre", "dev.3"] { assert matched("<= 0.0.22-$suffix", "0.0.22") is .Outside }
     assert matched("< 1.0.0-rc.2", "1.0.0-rc.1") is .Inside && matched("< 1.0.0-rc.2", "1.0.0") is .Outside
+}
+
+test "the end of a range is the first version without the vulnerability" {
+    assert end_of_range("< 1.7.2") == "1.7.2" && end_of_range(">= 1.0.0, < v2.0.0") == "2.0.0"
+    for range in ["<= 1.7.2", "= 1.7.2", "< 1.0.0, < 2.0.0", ">= 3.0.0, < 2.0.0", "", "all"] { assert end_of_range(range) == "" }
 }
 
 test "a range that cannot be read is never outside" {
@@ -74,8 +82,10 @@ test "reads advisories and leaves out withdrawn ones" {
         affected: [Affected { package: "Blood", range: "<= 1.0.0", fixed: "1.0.1" }],
     }]
     assert problem("[]") == "0 advisories, 0 left out"
-    assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"2026-12-26T00:00:00Z\"")}]") == "0 advisories, 1 left out"
+    assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"2026-12-26T00:00:00Z\"")}]") == "1 advisories, 0 left out"
     for state in ["withdrawn", "closed", "draft", "triage"] {
+        let with_time = ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"2026-12-26T00:00:00Z\"").replace("published", state)
+        assert problem("[$with_time]") == "0 advisories, 1 left out"
         assert problem("[$ONE, ${ONE.replace("published", state)}]") == "1 advisories, 1 left out"
     }
     assert problem("[$ONE, ${ONE.replace("high", "new word")}]") == "2 advisories, 0 left out"
@@ -99,7 +109,7 @@ test "an answer that is not what was asked for is an error" {
     assert problem("[${ONE.replace("GHSA-aaaa-bbbb-2222", "GHSA-aaaa-bbbb-2222/../x")}]") == "an advisory has a strange ID"
     assert problem("[${ONE.replace("\"<= 1.0.0\"", "7")}]") == "the field `vulnerable_version_range` of an advisory is not a text"
     for state in ["PUBLISHED", "new"] { assert problem("[${ONE.replace("published", state)}]") == "an advisory has an unknown `state`" }
-    for time in [" ", "2Z", "2026-12-26", "2026-12-26 00:00:00Z", "2not-a-timeZ", "20x6-12-26T00:00:00Z"] {
+    for time in [" ", "2Z", "2026-12-26", "2026-12-26 00:00:00Z", "2not-a-timeZ", "20x6-12-26T00:00:00Z", "2026-12-26T00:00:00Zx"] {
         assert problem("[${ONE.replace("\"withdrawn_at\":null", "\"withdrawn_at\":\"$time\"")}]") == "an advisory was withdrawn at a strange time"
     }
     assert problem("[${ONE.replace("\"state\":\"published\",", "")}]") == "an advisory has no `state`"

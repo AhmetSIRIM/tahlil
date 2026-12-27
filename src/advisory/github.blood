@@ -8,6 +8,9 @@ priv const MAX_ANSWER_LEN: u64 = 32 * 1024 * 1024
 /// A repository with more pages than this gives an error, never a part of its advisories.
 priv const MAX_REQUESTS: u64 = 50
 
+/// The end of the year 2099. A later time in an answer is not taken for one.
+priv const LAST_SECOND: u64 = 4_102_444_799
+
 /// Sends one GET request to the GitHub API.
 pub service GitHub { fn get(url: str) -> Response fails { tahlil.Failure } }
 
@@ -19,19 +22,22 @@ pub layer GitHub.Curl: GitHub needs { std.sys.Env, std.sys.Process } {
         command.args = ["-q", "--config", "-"]
         // The folder of the project belongs to a stranger.
         command.cwd = "/"
-        let output = run(command, curl_config(url, token()?)?)?
+        let token = token()?
+        let output = run(command, curl_config(url, token)?)?
         match output.status {
             .Code(0) => {}
             .Code(63) => fail tahlil.Failure { message: "the answer of GitHub is too large" }
             .Code(code) => {
                 let said = output.stderr.trim()
-                fail tahlil.Failure { message: "cannot reach GitHub: ${if said == "" { "curl ended with status $code" } else { said }}" }
+                fail tahlil.Failure { message: "cannot reach GitHub: ${if said == "" { "curl ended with status $code" } else { said }}", is_general: true }
             }
-            _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped" }
+            _ => fail tahlil.Failure { message: "cannot reach GitHub: curl was stopped", is_general: true }
         }
-        try { parse_response(output.stdout)? } catch {
+        let response = try { parse_response(output.stdout)? } catch {
             NotHttp { .. } => fail unreadable()
         }
+        response.has_token = token != ""
+        response
     }
 }
 
@@ -47,8 +53,8 @@ priv fn run(command: std.sys.Command, input: str) -> std.sys.Output needs { std.
         child.close()?
     } catch {
         std.sys.IoError { kind, .. } => {
-            if kind is .NotFound { fail tahlil.Failure { message: "curl is not installed, and tahlil needs it to ask GitHub" } }
-            fail tahlil.Failure { message: "cannot run curl: $kind" }
+            if kind is .NotFound { fail tahlil.Failure { message: "curl is not installed, and tahlil needs it to ask GitHub", is_general: true } }
+            fail tahlil.Failure { message: "cannot run curl: $kind", is_general: true }
         }
     }
 }
@@ -107,9 +113,8 @@ pub fn fetch_advisories(repository: str) -> Listing needs { GitHub } fails { tah
     let url = "${API}repos/$repository/security-advisories?per_page=100"
     for _ in 0..MAX_REQUESTS {
         let response = GitHub.get(url)?
-        if response.status == 301 || response.status == 302 || response.status == 307 || response.status == 308 {
-            // A repository that was renamed or moved.
-            url = try { response.single("location")? } catch { NotHttp { .. } => fail unreadable() }
+        if is_redirect(response) {
+            url = target(response)?
             continue
         }
         if response.status != 200 { fail refused(repository, response) }
@@ -126,13 +131,81 @@ pub fn fetch_advisories(repository: str) -> Listing needs { GitHub } fails { tah
 
 priv fn unreadable() -> tahlil.Failure { tahlil.Failure { message: "the answer of GitHub cannot be read" } }
 
-priv fn refused(repository: str, response: Response) -> tahlil.Failure {
+fn refused(repository: str, response: Response) -> tahlil.Failure {
     let used_up = response.header("x-ratelimit-remaining") == "0" || response.header("retry-after") != ""
     let message = if response.status == 401 { "GitHub does not accept the token in GH_TOKEN or GITHUB_TOKEN" }
         else if response.status == 429 || (response.status == 403 && used_up) {
-            "GitHub takes no more requests for now. Set GITHUB_TOKEN for a higher limit, or try again later"
+            "GitHub takes no more requests ${reset_time(response)}${if response.has_token { "" } else { ". Set GITHUB_TOKEN for a higher limit" }}"
         }
         else if response.status == 404 { "there is no repository $repository on GitHub, or it is private" }
         else { "GitHub answers with status ${response.status} for $repository" }
-    tahlil.Failure { message }
+    tahlil.Failure { message, is_general: response.status == 401 || response.status == 429 || (response.status == 403 && used_up) }
+}
+
+/// When the limit of GitHub ends, if it says so.
+priv fn reset_time(response: Response) -> str {
+    let unknown = "for now. Try again later"
+    if response.header("x-ratelimit-remaining") != "0" { return unknown }
+    let seconds = std.num.parse_u64(response.header("x-ratelimit-reset")) ?? 0
+    if seconds == 0 || seconds > LAST_SECOND { return unknown }
+    // The next full minute, so that nobody comes too early.
+    let time = std.time.utc(std.time.Timestamp { ns: ((seconds + 59) * 1_000_000_000).to_i64() })
+    "until ${std.time.format_date(time.date)} ${std.time.format_time(time.time)[..5]} UTC"
+}
+
+/// How a commit relates to a tag of the same repository.
+@derive(Copy, Eq, Show)
+pub enum Relation {
+    /// The tag names this commit.
+    Same
+    /// The history of the commit includes the tag.
+    Later
+    /// Neither, or GitHub does not know the tag or the commit.
+    Other
+}
+
+pub fn relation(repository: str, tag: str, commit: str) -> Relation needs { GitHub } fails { tahlil.Failure } {
+    if !is_plain_name(tag) || !is_plain_name(commit) { return .Other }
+    let .Some(answer) = get_json(repository, "repos/$repository/compare/refs/tags/$tag...$commit?per_page=1")? else { return .Other }
+    let .Some(status) = answer.get_view("status") else { fail unreadable() }
+    match status.as_str() {
+        .Some("identical") => .Same
+        .Some("ahead") => .Later
+        .Some("behind" | "diverged") => .Other
+        _ => fail unreadable()
+    }
+}
+
+/// Whether a tag can stand in an address as it is.
+priv fn is_plain_name(text: str) -> bool {
+    if text == "" || text.contains("..") { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+        if !plain { return false }
+    }
+    true
+}
+
+/// One JSON answer, or `.None` if GitHub does not know what was asked for.
+priv fn get_json(repository: str, path: str) -> Option<std.json.Value> needs { GitHub } fails { tahlil.Failure } {
+    let url = "$API$path"
+    for _ in 0..5 {
+        let response = GitHub.get(url)?
+        if response.status == 404 { return .None }
+        if is_redirect(response) {
+            url = target(response)?
+            continue
+        }
+        if response.status != 200 { fail refused(repository, response) }
+        return try { .Some(std.json.Value.parse(response.body)?) } catch { std.json.Bad { .. } => fail unreadable() }
+    }
+    fail unreadable()
+}
+
+/// A repository that was renamed or moved answers like this.
+priv fn is_redirect(r: Response) -> bool { r.status == 301 || r.status == 302 || r.status == 307 || r.status == 308 }
+
+priv fn target(r: Response) -> str fails { tahlil.Failure } {
+    try { r.single("location")? } catch { NotHttp { .. } => fail unreadable() }
 }

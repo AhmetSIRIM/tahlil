@@ -8,8 +8,8 @@ your packages are allowed to do.
 
 > **Tip:** *tahlil* is the Turkish word for a lab test, most often a blood test (*kan tahlili*). You take one even when you feel fine, because some things do not show from the outside. A project is the same: its build can be green while a known vulnerability runs in its Blood. tahlil takes the sample and tells you what it found.
 
-tahlil is at its beginning. So far it checks the Blood version of a project. Packages, their permissions, and
-whether your code calls a vulnerable function come next.
+tahlil compares the Blood version and the packages of a project with the security advisories that their authors have
+published on GitHub. It says what is known, where it is fixed, and what it could not find out.
 
 ```console
 $ tahlil
@@ -17,14 +17,15 @@ Vulnerability #1: GHSA-hx98-jqvw-jc2w (high)
     `blood check` in a cloned repo can write through a planted link into the user's own files
   More info: https://github.com/anomalyco/blood/security/advisories/GHSA-hx98-jqvw-jc2w
   Found in:  Blood 0.0.22
-  Fixed in:  Blood 0.0.23
+  Fixed in:  0.0.23
 
 ...
 
-Blood 0.0.22 has 7 known vulnerabilities.
+Found 7 known vulnerabilities.
+Checked Blood 0.0.22 and 7 packages.
 
-This does not mean that the project is safe. tahlil only compared its Blood version with the
-advisories that Blood has published. It did not look at packages or at the code.
+This does not mean that the project is safe. tahlil only compares versions with the advisories
+that Blood and the packages have published on GitHub. It does not look at the code.
 ```
 
 ## Build
@@ -54,10 +55,10 @@ tahlil --blood-version 0.0.22
 
 | Status | Meaning |
 |--:|---|
-| 0 | Nothing was found. |
+| 0 | No known vulnerability was found. The report still says if tahlil could not tell about an advisory. |
 | 1 | tahlil could not do its work, for example because GitHub did not answer. |
 | 2 | The command line is wrong. |
-| 3 | There is a known vulnerability, or an advisory that tahlil cannot compare with your version. |
+| 3 | There is a known vulnerability. |
 
 Every status except 0 stops a CI job. GitHub allows few requests without an account, and CI machines share them, so
 give tahlil the token of the job there:
@@ -68,22 +69,53 @@ give tahlil the token of the job there:
     GITHUB_TOKEN: ${{ github.token }}
 ```
 
-`GH_TOKEN` works as well. The token is sent only to `api.github.com`. tahlil sends no other data about your project.
+`GH_TOKEN` works as well. The token is sent only to `api.github.com`. tahlil asks each repository
+once for its advisories, and again only if a tag or a commit has to be compared with one. GitHub sees
+which repositories your packages come from, and the commits that it has to compare.
+
+## How packages are compared
+
+tahlil reads `package.lock`. It has to fit the manifest: if a package is missing there or pinned to something else, you
+get an error, as with Blood itself.
+
+A package that is pinned to a tag such as `v1.2.0` is compared by that version. Tags can move. So before tahlil says
+that an advisory is not about such a package, it asks GitHub if the tag is still the commit in the lock. If the
+package's own manifest names another version than the tag, tahlil compares that one as well. It cannot do so for
+`0.1.0`, because Blood also writes this version for packages that name none.
+
+Some packages have no tag in the lock, because they only came along with another package of the same repository. If both
+have the same commit, tahlil uses the tag of the other package. If there are different tags, it cannot tell which one
+counts. Here, too, it compares another version in the manifest, but not `0.1.0`.
+
+A package that is pinned to a commit has no version. It only counts as fixed if the tag of the fixed version is part of
+the history of that commit, and if neither its manifest nor a tag such as `http-v1.2.0` names an affected version.
+Otherwise tahlil says that it cannot tell. It says the same if it cannot read the numbers in such a tag as one version,
+as in `http-1.2`.
+
+Blood's own packages, such as `http`, share a repository with Blood. Advisories about the "Blood toolchain" are about
+the version that you build with, so they are not repeated for these packages.
+
+If several packages share a repository, an advisory only counts for the one that it names. If it names something else,
+tahlil shows it and says so.
 
 ## What a clean result means
 
-It means that no published advisory names your Blood version. It does not mean that your project is safe. tahlil
-does not look at:
+It means that no published advisory names your versions. It does not mean that your project is safe. tahlil does not
+look at:
 
-- your packages and your own code
-- vulnerabilities that nobody has published as an advisory in Blood's repository
+- your code, and the code of your packages
+- whether your project calls the vulnerable part of a package
+- vulnerabilities that nobody has published as an advisory in the repository of Blood or of the package
+- packages that are not on GitHub. The report names them
+- the original of a package that was copied to another repository. Only the advisories of the copy are seen
 - the Blood version that is really installed, if it is another one than the project pins
 
 If tahlil cannot get the advisories or cannot read them, you get an error and never a clean result. If an advisory does
 not say in a readable way which versions it is about, tahlil shows it and says so. Advisories that were withdrawn do
-not count, but the report mentions them.
+not count, but the report mentions them. If GitHub calls an advisory published and withdrawn at the same time, tahlil
+says that it cannot tell.
 
-tahlil only reads the manifest. It never builds or runs the project.
+tahlil only reads the manifest and the lock file. It never builds or runs the project.
 
 ## Why curl
 
@@ -92,8 +124,8 @@ production. If somebody could forge the answer of GitHub, a vulnerability would 
 
 ## How it is tested
 
-`testdata/projects.json` lists real projects at fixed commits with the expected answers. This runs tahlil on all of
-them and fails if an answer differs:
+`testdata/projects.json` lists real projects at fixed commits, and small examples with a package that has a known
+vulnerability, each with the expected answer. This runs tahlil on all of them and fails if an answer differs:
 
 ```sh
 go run ./cmd/verify -cache /tmp/projects testdata/projects.json

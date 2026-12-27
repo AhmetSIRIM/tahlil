@@ -1,0 +1,46 @@
+namespace tahlil.project
+
+/// `owner/name` in lower case for an address on GitHub, or an empty text for another host. An address on GitHub that
+/// does not name a repository is refused, because "not on GitHub" would be wrong.
+pub fn github_repository(url: str) -> str fails { tahlil.data.Unexpected } {
+    let text = std.text.ascii_lower_str(url.trim())
+    let is_local = text.starts_with("file://") || (text.starts_with("/") && !text.starts_with("//"))
+    if text == "" || is_local { return "" }
+    let (rest, has_scheme) = if (try text.split_once("://")) is .Ok(halves) { (halves.after.clone(), true) } else { (text, false) }
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' { end += 1 }
+    let host = rest[..end].clone()
+    let path = rest[end..].clone()
+    // Everything in front of the last `@` is a user and a password.
+    for i in 0..host.len() { if rest.byte(i) == '@' { host = rest[i + 1..end].clone() } }
+    if (try host.split_once(":")) is .Ok(halves) {
+        let behind = halves.after.clone()
+        host = halves.before.clone()
+        // Behind the colon stands a port, or in `git@github.com:owner/name` the owner.
+        if !has_scheme { path = "/$behind$path" }
+    }
+    while host.ends_with(".") { host = host[..host.len() - 1].clone() }
+    if host == "" || host.contains("%") { fail tahlil.data.Unexpected { message: "the host in an address cannot be read" } }
+    if host != "github.com" && host != "www.github.com" && host != "ssh.github.com" && !(host == "github" && !has_scheme) { return "" }
+    if repository_in(path) is .Some(found) { return found }
+    fail tahlil.data.Unexpected { message: "an address on GitHub does not name a repository" }
+}
+
+priv fn repository_in(address: str) -> Option<str> {
+    let path = address.clone()
+    if !path.starts_with("/") { return .None }
+    path = path[1..].clone()
+    if path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    if path.ends_with(".git") { path = path[..path.len() - 4].clone() }
+    let parts = path.split("/")
+    if parts.len() != 2 { return .None }
+    for part in parts {
+        if part == "" || part == "." || part == ".." { return .None }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+            if !plain { return .None }
+        }
+    }
+    .Some(path)
+}

@@ -7,6 +7,8 @@ pub struct Response {
     /// Names are in lower case.
     pub headers: Vec<(str, str)>
     pub body: str
+    /// Whether the request had a token.
+    pub has_token: bool = false
 }
 
 /// Bytes that are not an HTTP answer.

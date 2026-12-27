@@ -1,0 +1,142 @@
+namespace tahlil.project
+
+/// Real locks hold far fewer. The limit keeps the number of requests in bounds.
+priv const MAX_PACKAGES: u64 = 2000
+
+/// Every text of a package can end up in the report many times. Real ones are far shorter.
+priv const MAX_TEXT_LEN: u64 = 1000
+
+/// A package in `package.lock`.
+@derive(Eq, Show)
+pub struct Package {
+    pub name: str
+    /// The address as the lock has it.
+    pub url: str
+    /// `owner/name` on GitHub in lower case, or empty if the package comes from somewhere else.
+    pub repository: str
+    /// The version in the package's own manifest. Many packages never change it.
+    pub version: str
+    /// The Git tag, or empty if the package is pinned to a commit or a branch.
+    pub tag: str
+    /// The whole name in Git, such as `refs/tags/v1.0.0`, or empty for a commit.
+    pub ref: str
+    pub rev: str
+    /// The commit in 40 hex digits, or empty if the lock names none.
+    pub commit: str
+    pub hash: str
+    /// The folder in the repository, or empty if the package is all of it.
+    pub path: str
+    pub test_only: bool
+}
+
+/// The packages of a project, or `.None` if it has no `package.lock`. A project that needs others but has no lock, or
+/// one that does not fit, is an error, because Blood cannot build it either.
+pub fn locked_packages(root: Root) -> Option<Vec<Package>> needs { std.sys.Fs } fails { tahlil.Failure } {
+    let path = std.path.join(root.folder, "package.lock")
+    let wanted = wanted_packages(root)?
+    let .Some(text) = read_file(path)? else {
+        for w in wanted { if !(w.origin is .Here) { fail tahlil.Failure { message: "$path is missing, so tahlil cannot see the packages. Run `blood pkg lock`" } } }
+        return .None
+    }
+    let packages = try { read_lock(parse_record(path, text)?)? } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.Failure { message: "$path: $message" }
+        tahlil.Failure { message, .. } => fail tahlil.Failure { message }
+    }
+    let places = Map.new<str, u64>()
+    for i in 0..packages.len() { places.insert(packages[i].name.clone(), i) }
+    for w in wanted {
+        let fits = if (try places.get(w.name)) is .Ok(i) { w.fits(packages[i]) } else { w.origin is .Here }
+        if !fits { fail tahlil.Failure { message: "$path is out of date: `${w.name}` is missing there or is pinned to something else. Run `blood pkg lock`" } }
+    }
+    .Some(packages)
+}
+
+/// Reads a lock as strictly as Blood, so that a new kind of lock is not taken for one without packages.
+pub fn read_lock(lock: tahlil.data.Record) -> Vec<Package> fails { tahlil.data.Unexpected } {
+    lock.expect("Lock", ["schema_version", "root_digest", "deps"])?
+    match lock.field("schema_version") {
+        .None | .Some(.Number("1")) => {}
+        .Some(_) => fail tahlil.data.Unexpected { message: "tahlil does not know this version of the lock" }
+    }
+    let out: Vec<Package> = []
+    let names = Set.new<str>()
+    let for_tests = Set.new<str>()
+    for record in lock.records("deps")? {
+        if out.len() == MAX_PACKAGES { fail tahlil.data.Unexpected { message: "too many packages" } }
+        let package = read_package(record)?
+        if !names.insert_str_view(package.name) { fail tahlil.data.Unexpected { message: "`${package.name}` is there twice" } }
+        if package.test_only { let _ = for_tests.insert_str_view(package.name) }
+        out.push(package)
+    }
+    for record in lock.records("deps")? {
+        for name in record.texts("deps")? {
+            if !is_package_name(name) { fail tahlil.data.Unexpected { message: "`${record.text("name")? ?? ""}` needs a package without a correct name" } }
+            if !names.contains_str(name) { fail tahlil.data.Unexpected { message: "`$name` is missing, but another package needs it" } }
+            if !record.flag("test_only")? && for_tests.contains_str(name) { fail tahlil.data.Unexpected { message: "`$name` is only for tests, but another package needs it" } }
+        }
+    }
+    out
+}
+
+/// The address itself is not in the message, because it can hold a password.
+priv fn address_of(name: str, url: str) -> str fails { tahlil.data.Unexpected } {
+    try { github_repository(url)? } catch {
+        tahlil.data.Unexpected { message } => fail tahlil.data.Unexpected { message: "`$name`: $message" }
+    }
+}
+
+priv fn read_package(record: tahlil.data.Record) -> Package fails { tahlil.data.Unexpected } {
+    record.expect("LockedDep", [
+        "name", "url", "version", "ref", "rev", "commit", "hash", "path", "deps", "test_only", "caps", "allow_ffi", "allow_callbacks",
+    ])?
+    let name = record.text("name")? ?? ""
+    if !is_package_name(name) { fail tahlil.data.Unexpected { message: "a package has no correct `name`" } }
+    for field in ["name", "url", "version", "ref", "rev", "path"] {
+        if (record.text(field)? ?? "").len() > MAX_TEXT_LEN { fail tahlil.data.Unexpected { message: "the `$field` of a package is too long" } }
+    }
+    let hash = record.text("hash")? ?? ""
+    if !hash.starts_with("blake3:") || !is_hex(hash[7..].clone(), 64) { fail tahlil.data.Unexpected { message: "`$name` has no correct `hash`" } }
+    let commit = record.text("commit")? ?? ""
+    let rev = record.text("rev")? ?? ""
+    if commit == "" && rev == "" { fail tahlil.data.Unexpected { message: "`$name` has no `commit`" } }
+    if commit != "" && !is_hex(commit, 40) { fail tahlil.data.Unexpected { message: "the `commit` of `$name` is not one" } }
+    if rev == "" { rev = commit.clone() }
+    if commit != "" && is_hex(rev, 40) && rev != commit { fail tahlil.data.Unexpected { message: "`$name` has two different commits" } }
+    if commit == "" && is_hex(rev, 40) { commit = rev.clone() }
+    let ref = record.text("ref")? ?? ""
+    let url = record.text("url")? ?? ""
+    Package {
+        name,
+        repository: address_of(name, url)?,
+        url,
+        version: record.text("version")? ?? "",
+        tag: if ref.starts_with("refs/tags/") { ref[10..].clone() } else { "" },
+        ref,
+        rev,
+        commit,
+        hash,
+        path: record.text("path")? ?? "",
+        test_only: record.flag("test_only")?,
+    }
+}
+
+/// More than this only happens in files that want to fill the report.
+priv const MAX_NAME_LEN: u64 = 200
+
+/// Letters, digits and `_`, `-`, `.`, as in Blood. Anything else could look like a part of the report.
+priv fn is_package_name(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.') { return false }
+    }
+    text != "" && text.len() <= MAX_NAME_LEN
+}
+
+fn is_hex(text: str, len: u64) -> bool {
+    if text.len() != len { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')) { return false }
+    }
+    true
+}
