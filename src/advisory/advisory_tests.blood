@@ -21,6 +21,25 @@ test "a pre-release is inside of a range that ends behind it" {
     assert matched("<= 1.2.0", "1.1.0-rc.1") is .Inside
 }
 
+test "a list of alternatives is never taken for a range" {
+    for range in ["0.0.21, 0.0.22", "= 0.0.21, = 0.0.22", "< 0.0.10, >= 0.0.20, < 0.0.23", ">= 0.0.23, < 0.0.20", "< 0.0.24, < 0.0.20"] {
+        assert matched(range, "0.0.22") is .Unclear
+    }
+    assert matched("< 4.4.6, < 4.3.14, < 4.2.27", "4.5.0") is .Outside
+    assert matched("< 4.4.6, < 4.3.14, < 4.2.27", "4.4.0") is .Unclear
+    assert matched("< 4.4.6, < 4.3.14, < 4.2.27", "4.1.0") is .Inside
+    assert matched("<= 0.0.22, >= 0.0.16", "0.0.23") is .Outside
+    assert matched(">= 1.0.0, <= 1.0.0", "1.0.1") is .Outside
+    assert matched("> 1.0.0, < 1.0.0", "1.0.0") is .Unclear
+}
+
+test "a dash between two versions is not a pre-release" {
+    for range in ["0.0.16-0.0.22", "v0.0.20-v0.0.22", "0.0.20-22", "<= 0.0.22-0.0.24", "0.0.16+later", "0.0.16-later", "<8.0.0, 8.0.0-8.7.48"] {
+        assert matched(range, "0.0.21") is .Unclear
+    }
+    assert matched("< 1.0.0-rc.2", "1.0.0-rc.1") is .Inside && matched("< 1.0.0-rc.2", "1.0.0") is .Outside
+}
+
 test "a range that cannot be read is never outside" {
     for range in ["", " ", "all", "<= 0.0", "< 2", "< 1.0.0, soon", "<= 0.0.22 || 0.0.24", "< 1.0.0,", "~> 1.2.0", "<"] {
         assert matched(range, "9.9.9") is .Unclear
