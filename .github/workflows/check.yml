@@ -1,0 +1,49 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Installs the version that package.blood asks for.
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+
+  verify:
+    name: Verify with real projects
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - run: blood pkg fetch
+      - run: blood build -o tahlil
+      - run: go run ./cmd/verify -cache "${RUNNER_TEMP}/projects" testdata/projects.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
