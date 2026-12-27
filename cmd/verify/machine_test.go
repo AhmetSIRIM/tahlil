@@ -363,6 +363,29 @@ func TestAMemberInAnotherSpelling(t *testing.T) {
 	}
 }
 
+// If one of two names is not ASCII, only the file system knows whether they are the same. U+212A is the Kelvin sign.
+func TestALinkInAnotherSpellingOfAWildcard(t *testing.T) {
+	for member, link := range map[string]string{"É": "é", "\u212a": "k", "k": "\u212a"} {
+		c := newComputer(t)
+		c.write(filepath.Join(c.project, "workspace.blood"), `Workspace { members: ["a", "`+member+`/*"], toolchain: "0.0.25" }`)
+		for _, folder := range []string{"a", "real/x"} {
+			if err := os.MkdirAll(filepath.Join(c.project, folder), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c.write(filepath.Join(c.project, folder, "package.blood"), `Package { name: "p" }`)
+		}
+		c.link("real", filepath.Join(c.project, link))
+		want := 0
+		if _, err := os.Stat(filepath.Join(c.project, member)); err == nil {
+			want = 1
+		}
+		code, output := c.run(c.programs, "permissions")
+		if code != want || strings.Contains(output, "this is a link, and Blood refuses it for a member") != (want == 1) {
+			t.Errorf("%+q: status %d: %s", member, code, output)
+		}
+	}
+}
+
 // Blood refuses such a package, so leaving it out would hide what it needs.
 func TestAPackageInAFolderWithABackslash(t *testing.T) {
 	for member, folder := range map[string]string{"**": `x\y`, "d/*": `d/x\y`} {
