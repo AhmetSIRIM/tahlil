@@ -35,7 +35,7 @@ priv const OLD: str = "[{\"ghsa_id\":\"GHSA-1111-1111-1111\",\"state\":\"publish
 
 priv fn lock() -> str { "Lock { deps: [${dep("a", "https://github.com/o/r", TAG)}] }" }
 
-priv fn unpinned(args: Vec<str>, blood: str, package: str, files: Vec<(str, str)>) -> (str, u8) needs { Machine } {
+fn unpinned(args: Vec<str>, blood: str, package: str, files: Vec<(str, str)>) -> (str, u8) needs { Machine } {
     provide { std.sys.MemFs, Day, Answers(blood, package) } {
         try {
             std.sys.Fs.make_dir_all("/p")?

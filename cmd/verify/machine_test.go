@@ -149,6 +149,28 @@ func TestNoProgramOfTheProjectIsStarted(t *testing.T) {
 	}
 }
 
+func TestNoProgramOfTheRepositoryAroundTheProjectIsStarted(t *testing.T) {
+	for _, name := range []string{"curl", "blood"} {
+		c := newComputer(t)
+		tools, app := filepath.Join(c.project, "tools"), filepath.Join(c.project, "app")
+		for _, folder := range []string{tools, app, filepath.Join(c.project, ".git")} {
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, file := range []string{"package.blood", "package.lock"} {
+			if err := os.Rename(filepath.Join(c.project, file), filepath.Join(app, file)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.write(filepath.Join(tools, name), "#!/bin/sh\necho started > \"$NOTE\"\n")
+		code, output := c.run(tools+":"+c.programs, "app")
+		if _, err := os.Stat(c.note); err == nil || code != 1 || !strings.Contains(output, "leads through the project") {
+			t.Errorf("%s: status %d: %s", name, code, output)
+		}
+	}
+}
+
 func TestAProgramBesideOrAboveTheProjectIsStarted(t *testing.T) {
 	c := newComputer(t)
 	for _, folder := range []string{c.project + "-tools", filepath.Dir(c.project)} {

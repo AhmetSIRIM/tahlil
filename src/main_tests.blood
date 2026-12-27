@@ -85,8 +85,11 @@ test "without an answer there is no result" {
 }
 
 test "a version that is too large to compare is an error" {
-    let huge = "0.0.99999999999999999999999999"
-    assert ran(["/p", "--blood-version", huge.clone()], 200, "[]") == ("cannot read the version $huge", 1)
+    provide { NoBlood } {
+        let huge = "0.0.99999999999999999999999999"
+        assert ran(["/p", "--blood-version", huge.clone()], 200, "[]").1 == 2
+        assert unpinned(["/p"], "[]", "[]", [("package.blood", "Package { toolchain: \"$huge\" }")]) == ("cannot read the version $huge", 1)
+    }
 }
 
 test "a wrong command line ends with status 2" {

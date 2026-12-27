@@ -74,7 +74,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
             "--blood-version" => {
                 input.blood_version = if i < args.len() { args[i].clone() } else { "" }
                 i += 1
-                if !tahlil.project.is_version(input.blood_version) {
+                if !tahlil.project.is_version(input.blood_version) || tahlil.advisory.parse_version(input.blood_version) is .None {
                     fail Failure.usage("--blood-version needs a version such as 0.0.25")
                 }
             }
@@ -100,7 +100,7 @@ fn parse_args(args: Vec<str>) -> Input fails { Failure } {
 fn find_curl(args: Vec<str>) -> str needs { std.sys.Fs, Machine } fails { Failure } {
     let input = parse_args(args)?
     if input.help || input.version || input.permissions { return "" }
-    Machine.find("curl", tahlil.project.find_root(input.folder)?.folder)? ?? ""
+    Machine.find("curl", tahlil.project.find_root(input.folder)?.checkout())? ?? ""
 }
 
 /// Does what the arguments ask for. Gives the text to print and the exit status.
@@ -145,12 +145,12 @@ priv fn status_of(scope: Scope, outcome: Outcome, exceptions: Exceptions) -> u8 
 
 /// The Blood version to check: the one that was asked for, or that the project pins, or that is installed. A broken pin
 /// is an error, because another version in its place would look like the pinned one.
-priv fn blood_of(root: tahlil.project.Root, asked: str) -> Blood needs { Machine } fails { Failure } {
+priv fn blood_of(root: tahlil.project.Root, asked: str) -> Blood needs { std.sys.Fs, Machine } fails { Failure } {
     let pinned = root.toolchain()?
     if asked != "" { return Blood { version: asked.clone() } }
     if pinned is .Some(version) { return Blood { version } }
     try {
-        let (version, program) = installed_blood(root.folder)?
+        let (version, program) = installed_blood(root.checkout())?
         Blood { version, program }
     } catch {
         Failure { message, .. } => Blood {
