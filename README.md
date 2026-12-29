@@ -1,5 +1,7 @@
 # tahlil
 
+[![BloodPkg](https://bloodpkg.org/badge/ahmetsirim/tahlil.svg)](https://bloodpkg.org/pkg/ahmetsirim/tahlil/)
+
 [![Check](https://github.com/AhmetSIRIM/tahlil/actions/workflows/check.yml/badge.svg)](https://github.com/AhmetSIRIM/tahlil/actions/workflows/check.yml)
 [![License](https://img.shields.io/github/license/AhmetSIRIM/tahlil)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/AhmetSIRIM/tahlil/badge)](https://scorecard.dev/viewer/?uri=github.com/AhmetSIRIM/tahlil)
