@@ -16,6 +16,11 @@
   ],
   "packageRules": [
     {
+      // The samples stay as they are: the expected answers in testdata/projects.json depend on them.
+      "matchFileNames": ["testdata/**"],
+      "enabled": false
+    },
+    {
       // The version in the manifests and the setup action in the workflow move together.
       "matchDepNames": ["anomalyco/blood"],
       "groupName": "Blood",
